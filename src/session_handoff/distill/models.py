@@ -112,3 +112,4 @@ class DistillStats(BaseModel):
     provenanceSupplemented: bool = False
     missingTailEntities: list[str] = Field(default_factory=list)
     reduceFallbackUsed: bool = False
+    provider: str = "external"

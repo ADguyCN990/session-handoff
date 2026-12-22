@@ -7,30 +7,50 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from session_handoff.distill.agy_provider import (
+    PURE_TEXT_PREAMBLE,
+    AgyRunner,
+    agy_map_chunks,
+    agy_reduce,
+    agy_single_pass,
+    run_agy_prompt,
+)
 from session_handoff.distill.models import DistillStats
 from session_handoff.distill.stage1_preprocess import preprocess_sessions
 from session_handoff.distill.stage2_map import MapRunner, map_chunks_concurrent
 from session_handoff.distill.stage3_reduce import ReduceRunner, reduce_to_handoff
 from session_handoff.distill.stage4_provenance import (
+    SUPPLEMENT_SYSTEM_PROMPT,
     SupplementRunner,
     enforce_utf8_byte_budget,
     find_missing_tail_entities,
     verify_and_supplement_provenance,
 )
-from session_handoff.settings import DEFAULT_BASE_URL, DEFAULT_MAP_MODEL, DEFAULT_REDUCE_MODEL
+from session_handoff.settings import (
+    DEFAULT_AGY_EFFORT,
+    DEFAULT_AGY_MODEL,
+    DEFAULT_BASE_URL,
+    DEFAULT_MAP_MODEL,
+    DEFAULT_REDUCE_MODEL,
+)
 
 
 @dataclass
 class DistillConfig:
-    api_key: str
+    api_key: str = ""
+    provider: str = "external"  # "antigravity" | "external"
+    agy_model: str = DEFAULT_AGY_MODEL
+    agy_effort: str = DEFAULT_AGY_EFFORT
     base_url: str = DEFAULT_BASE_URL
     map_model: str = DEFAULT_MAP_MODEL
     reduce_model: str = DEFAULT_REDUCE_MODEL
     max_bytes: int = 15_360
     tail_passthrough_bytes: int = 28_000
-    chunk_target_chars: int = 14_000
+    chunk_target_chars: int = 34_000
+    agy_single_pass_chars: int = 240_000
+    agy_chunk_chars: int = 120_000
     map_concurrency: int = 5
-    timeout_sec: float = 120.0
+    timeout_sec: float = 180.0
 
 
 def _estimate_cost_cny(
@@ -55,11 +75,93 @@ async def distill_sessions(
     map_runner: MapRunner | None = None,
     reduce_runner: ReduceRunner | None = None,
     supplement_runner: SupplementRunner | None = None,
+    agy_runner: AgyRunner | None = None,
 ) -> tuple[str, DistillStats]:
     """Run all 4 Route B stages on chronologically ordered (name, content) sessions."""
     t0 = time.monotonic()
+    effective_provider = (config.provider or "external").strip().lower()
 
-    # Stage 1: Deterministic noise reduction, atomic fact index, and verbatim tail pass-through
+    if effective_provider == "antigravity":
+        # Stage 1 with large-window chunk target for agy
+        s1 = preprocess_sessions(
+            sessions,
+            tail_passthrough_bytes=config.tail_passthrough_bytes,
+            chunk_target_chars=config.agy_chunk_chars,
+        )
+        history_text = "\n\n".join(
+            f"{c.timeline_label} ({c.source_name})\n{c.text}" for c in s1.history_chunks
+        )
+        total_cleaned_chars = len(history_text) + len(s1.tail_passthrough_text)
+
+        map_calls = 0
+        if total_cleaned_chars <= config.agy_single_pass_chars:
+            draft_md, red_calls = await agy_single_pass(
+                full_history_text=history_text,
+                atomic_facts=s1.atomic_facts,
+                tail_passthrough_text=s1.tail_passthrough_text,
+                config=config,
+                agy_runner=agy_runner,
+            )
+        else:
+            cards, map_calls = await agy_map_chunks(
+                s1.history_chunks,
+                config=config,
+                agy_runner=agy_runner,
+            )
+            draft_md, red_calls = await agy_reduce(
+                fact_cards=cards,
+                atomic_facts=s1.atomic_facts,
+                tail_passthrough_text=s1.tail_passthrough_text,
+                config=config,
+                agy_runner=agy_runner,
+            )
+
+        async def _agy_supplement_adapter(prompt: str, _model: str, cfg: DistillConfig) -> tuple[str, int, int]:
+            full_prompt = PURE_TEXT_PREAMBLE + SUPPLEMENT_SYSTEM_PROMPT + "\n\n" + prompt
+            if agy_runner is not None:
+                text = await agy_runner(full_prompt, cfg)
+            else:
+                text = await run_agy_prompt(
+                    full_prompt,
+                    agy_model=cfg.agy_model,
+                    agy_effort=cfg.agy_effort,
+                    timeout_sec=cfg.timeout_sec,
+                )
+            return text, 0, 0
+
+        verified_md, supplemented, _missing, _sp, _sc, sup_calls = (
+            await verify_and_supplement_provenance(
+                draft_md,
+                tail_entities=s1.tail_entities,
+                tail_passthrough_text=s1.tail_passthrough_text,
+                config=config,
+                supplement_runner=supplement_runner or _agy_supplement_adapter,
+            )
+        )
+        final_md = enforce_utf8_byte_budget(verified_md, max_bytes=config.max_bytes)
+        missing_after = find_missing_tail_entities(final_md, s1.tail_entities)
+
+        elapsed = round(time.monotonic() - t0, 3)
+        output_bytes = len(final_md.encode("utf-8"))
+        ratio = round(output_bytes / s1.total_input_bytes, 4) if s1.total_input_bytes > 0 else 0.0
+        stats = DistillStats(
+            ok=True,
+            inputBytes=s1.total_input_bytes,
+            outputBytes=output_bytes,
+            compressionRatio=ratio,
+            elapsedSec=elapsed,
+            apiCalls=map_calls + red_calls + sup_calls,
+            promptTokens=0,
+            completionTokens=0,
+            estimatedCostCny=0.0,
+            provenanceSupplemented=supplemented,
+            missingTailEntities=missing_after,
+            reduceFallbackUsed=False,
+            provider="antigravity",
+        )
+        return final_md, stats
+
+    # External OpenAI-compatible / DeepSeek Route B pipeline
     s1 = preprocess_sessions(
         sessions,
         tail_passthrough_bytes=config.tail_passthrough_bytes,
@@ -123,6 +225,7 @@ async def distill_sessions(
         provenanceSupplemented=supplemented,
         missingTailEntities=missing_after,
         reduceFallbackUsed=fallback_used,
+        provider="external",
     )
     return final_md, stats
 
@@ -136,6 +239,7 @@ async def distill_files(
     map_runner: MapRunner | None = None,
     reduce_runner: ReduceRunner | None = None,
     supplement_runner: SupplementRunner | None = None,
+    agy_runner: AgyRunner | None = None,
 ) -> tuple[str, DistillStats]:
     """Read input Markdown files in exact positional order, distill, and write output + optional stats.json."""
     sessions: list[tuple[str, str]] = []
@@ -148,6 +252,7 @@ async def distill_files(
         map_runner=map_runner,
         reduce_runner=reduce_runner,
         supplement_runner=supplement_runner,
+        agy_runner=agy_runner,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(handoff_md, encoding="utf-8")

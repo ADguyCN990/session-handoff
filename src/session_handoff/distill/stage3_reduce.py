@@ -16,7 +16,12 @@ Strict Rules:
 1. **Later-Wins Causal Arbitration**: Read all `[Session #s / Chunk #k]` fact cards in strict chronological order, followed by the verbatim **Tail Pass-Through Zone** (highest authority). Whenever a later chunk or the tail zone overturns an earlier proposal (including multi-turn double reversals), NEVER mix the old rejected approach into the active plan.
 2. **Tombstone Section Mandatory**: You MUST include `## 2. 🚫 已推翻废案墓碑（严禁复活）` listing every rejected/superseded plan, who overturned it (especially user overrides), and why — so the next session never resurrects dead ideas.
 3. **Preserve Empirical Thresholds**: Keep all measured scores and third-party API hard limits / env vars / pitfalls in `## 3. 实测指标、第三方 API 硬阈值与避坑账本` even if the candidate was rejected.
-4. **Exact Literal Fidelity**: Preserve exact file paths with `#L` line anchors, ports, commit SHAs, CLI flags, env var values, and deleted legacy files verbatim.
+4. **Exact Literal & Contract Fidelity**: Preserve verbatim:
+   - Exact file paths with `#L` / `:line` anchors, ports, commit SHAs, CLI flags, env var values, and deleted legacy files.
+   - Full service domains, HTTP/RPC endpoint paths, and expected HTTP status codes (e.g. 200 / 400 / 404 / 429).
+   - CLI gate exit codes (e.g. exit `0`, exit `2`) and exact fail-closed conditions.
+   - State-transition trigger threshold conditions (e.g. `>= N`, cooldowns, timeouts, retry limits).
+   - Unidirectional module dependency direction redlines (e.g. `A -> B` allowed, reverse import forbidden).
 5. **Output Plain Markdown Only**: Output clean Markdown directly (no wrapping code fence around the whole document). Stay concise and well under the target byte budget."""
 
 ReduceRunner = Callable[[str, str, Any], Awaitable[tuple[str, int, int]]]

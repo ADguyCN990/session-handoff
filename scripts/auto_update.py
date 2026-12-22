@@ -149,6 +149,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.worker:
         return _run_worker(root, data_dir)
 
+    # Never run update work inside a nested `agy` distillation subprocess
+    if os.environ.get("SESSION_HANDOFF_DISTILL_SUBPROCESS") == "1":
+        sys.stdout.write("{}\n")
+        sys.stdout.flush()
+        return 0
+
     # Consume stdin safely without blocking if empty
     try:
         if not sys.stdin.isatty():
