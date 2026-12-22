@@ -15,6 +15,7 @@ from typing import Any, Literal
 from session_handoff.conversations_client import ConversationClient, ConversationServiceError
 from session_handoff.distill.pipeline import DistillConfig, distill_files
 from session_handoff.exporter import ExportError, ExportReceipt, export_conversation, verify_backup
+from session_handoff.proc_utils import windows_no_window_kwargs
 from session_handoff.settings import load_settings, resolve_api_key
 
 CleanupMode = Literal["delete", "archive", "none"]
@@ -129,15 +130,8 @@ def spawn_detached_reaper(
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
+        **windows_no_window_kwargs(detached=True),
     }
-    if os.name == "nt":
-        kwargs["creationflags"] = (
-            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        )
-    else:
-        kwargs["start_new_session"] = True
     subprocess.Popen(cmd, **kwargs)
 
 

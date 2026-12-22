@@ -21,6 +21,7 @@ from session_handoff.distill.stage2_map import MapRunner
 from session_handoff.distill.stage3_reduce import ReduceRunner
 from session_handoff.distill.stage4_provenance import SupplementRunner
 from session_handoff.exporter import ExportError, export_conversation, verify_backup
+from session_handoff.proc_utils import windows_no_window_kwargs
 from session_handoff.settings import (
     clear_credentials,
     get_plugin_data_dir,
@@ -104,8 +105,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "agy_model": {"type": "string", "description": "Optional agy CLI model ID (empty = CLI default)."},
                 "agy_effort": {
                     "type": "string",
-                    "enum": ["", "none", "low", "medium", "high", "xhigh", "max"],
-                    "description": "Reasoning effort passed to agy CLI.",
+                    "enum": ["default", "none", "low", "medium", "high", "xhigh", "max"],
+                    "description": "Reasoning effort passed to agy CLI ('default' follows CLI default).",
                 },
                 "base_url": {"type": "string", "description": "OpenAI-compatible API base URL."},
                 "map_model": {"type": "string", "description": "Model for Stage 2 external Map."},
@@ -211,6 +212,7 @@ async def _test_provider_connectivity(args: dict[str, Any]) -> dict[str, Any]:
                 "--version",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                **windows_no_window_kwargs(),
             )
             out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=8.0)
             latency_ms = round((time.monotonic() - t0) * 1000)
@@ -328,10 +330,13 @@ async def handle_tool_call(
         return {"ok": True, **get_status()}
 
     if name == "handoff_configure":
+        raw_effort = args.get("agy_effort")
+        if isinstance(raw_effort, str) and raw_effort.strip().lower() == "default":
+            raw_effort = ""
         updated = save_settings(
             provider=args.get("provider"),
             agy_model=args.get("agy_model"),
-            agy_effort=args.get("agy_effort"),
+            agy_effort=raw_effort,
             base_url=args.get("base_url"),
             map_model=args.get("map_model"),
             reduce_model=args.get("reduce_model"),

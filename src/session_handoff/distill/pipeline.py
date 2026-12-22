@@ -94,8 +94,10 @@ async def distill_sessions(
         total_cleaned_chars = len(history_text) + len(s1.tail_passthrough_text)
 
         map_calls = 0
+        map_p_tok = 0
+        map_c_tok = 0
         if total_cleaned_chars <= config.agy_single_pass_chars:
-            draft_md, red_calls = await agy_single_pass(
+            draft_md, red_p_tok, red_c_tok, red_calls = await agy_single_pass(
                 full_history_text=history_text,
                 atomic_facts=s1.atomic_facts,
                 tail_passthrough_text=s1.tail_passthrough_text,
@@ -103,12 +105,12 @@ async def distill_sessions(
                 agy_runner=agy_runner,
             )
         else:
-            cards, map_calls = await agy_map_chunks(
+            cards, map_p_tok, map_c_tok, map_calls = await agy_map_chunks(
                 s1.history_chunks,
                 config=config,
                 agy_runner=agy_runner,
             )
-            draft_md, red_calls = await agy_reduce(
+            draft_md, red_p_tok, red_c_tok, red_calls = await agy_reduce(
                 fact_cards=cards,
                 atomic_facts=s1.atomic_facts,
                 tail_passthrough_text=s1.tail_passthrough_text,
@@ -119,17 +121,19 @@ async def distill_sessions(
         async def _agy_supplement_adapter(prompt: str, _model: str, cfg: DistillConfig) -> tuple[str, int, int]:
             full_prompt = PURE_TEXT_PREAMBLE + SUPPLEMENT_SYSTEM_PROMPT + "\n\n" + prompt
             if agy_runner is not None:
-                text = await agy_runner(full_prompt, cfg)
-            else:
-                text = await run_agy_prompt(
-                    full_prompt,
-                    agy_model=cfg.agy_model,
-                    agy_effort=cfg.agy_effort,
-                    timeout_sec=cfg.timeout_sec,
-                )
-            return text, 0, 0
+                raw = await agy_runner(full_prompt, cfg)
+                if isinstance(raw, tuple):
+                    return str(raw[0]), int(raw[1]), int(raw[2])
+                return str(raw), 0, 0
+            res = await run_agy_prompt(
+                full_prompt,
+                agy_model=cfg.agy_model,
+                agy_effort=cfg.agy_effort,
+                timeout_sec=cfg.timeout_sec,
+            )
+            return res.text, res.input_tokens, res.output_tokens
 
-        verified_md, supplemented, _missing, _sp, _sc, sup_calls = (
+        verified_md, supplemented, _missing, sup_p_tok, sup_c_tok, sup_calls = (
             await verify_and_supplement_provenance(
                 draft_md,
                 tail_entities=s1.tail_entities,
@@ -151,8 +155,8 @@ async def distill_sessions(
             compressionRatio=ratio,
             elapsedSec=elapsed,
             apiCalls=map_calls + red_calls + sup_calls,
-            promptTokens=0,
-            completionTokens=0,
+            promptTokens=map_p_tok + red_p_tok + sup_p_tok,
+            completionTokens=map_c_tok + red_c_tok + sup_c_tok,
             estimatedCostCny=0.0,
             provenanceSupplemented=supplemented,
             missingTailEntities=missing_after,

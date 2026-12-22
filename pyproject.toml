@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "session-handoff"
-version = "0.2.0"
+version = "0.2.1"
 description = "Distill long multi-session conversations into a compact, conflict-free HANDOFF.md, back up transcripts, and rotate safely to a fresh session."
 readme = "README.md"
 license = { text = "MIT" }

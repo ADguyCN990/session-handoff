@@ -370,3 +370,31 @@ async def test_mcp_app_test_provider_external_and_antigravity(
     assert agy_res["ok"] is True
     assert agy_res["provider"] == "antigravity"
     assert "1.6.1" in agy_res["detail"]
+
+
+def test_mcp_tool_schemas_never_contain_empty_string_in_any_enum() -> None:
+    """Gemini rejects JSON Schema enum arrays containing '' with HTTP 400."""
+    from session_handoff.mcp_server import MCP_TOOLS
+
+    def _walk(node: object, path: str) -> None:
+        if isinstance(node, dict):
+            if "enum" in node and isinstance(node["enum"], list):
+                assert "" not in node["enum"], f"Empty string found in enum at {path}"
+            for k, v in node.items():
+                _walk(v, f"{path}.{k}")
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                _walk(item, f"{path}[{idx}]")
+
+    for tool in MCP_TOOLS:
+        _walk(tool.get("inputSchema", {}), tool["name"])
+
+
+@pytest.mark.asyncio
+async def test_handoff_configure_maps_default_effort_to_empty_string(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PLUGIN_DATA", str(tmp_path / "plugin_data"))
+    res = await handle_tool_call("handoff_configure", {"agy_effort": "default"})
+    assert res["ok"] is True
+    assert res["configured_settings"]["agy_effort"] == ""

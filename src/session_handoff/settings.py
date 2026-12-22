@@ -74,6 +74,8 @@ def _normalize_provider(value: Any) -> ProviderType:
 
 def _normalize_effort(value: Any) -> str:
     s = str(value if value is not None else DEFAULT_AGY_EFFORT).strip().lower()
+    if s == "default":
+        return ""
     return s if s in VALID_EFFORTS else DEFAULT_AGY_EFFORT
 
 

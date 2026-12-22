@@ -39,7 +39,19 @@ def _log(data_dir: Path, message: str) -> None:
         pass
 
 
+def _no_window_kwargs(*, detached: bool = False) -> dict[str, object]:
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        if detached:
+            flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        return {"creationflags": flags}
+    if detached:
+        return {"start_new_session": True}
+    return {}
+
+
 def _run_worker(root: Path, data_dir: Path) -> int:
+    run_extra = _no_window_kwargs(detached=False)
     try:
         git_dir = root / ".git"
         if git_dir.exists():
@@ -49,6 +61,7 @@ def _run_worker(root: Path, data_dir: Path) -> int:
                 text=True,
                 timeout=15,
                 check=False,
+                **run_extra,  # type: ignore[arg-type]
             )
             if remote.returncode == 0 and remote.stdout.strip():
                 status = subprocess.run(
@@ -57,6 +70,7 @@ def _run_worker(root: Path, data_dir: Path) -> int:
                     text=True,
                     timeout=15,
                     check=False,
+                    **run_extra,  # type: ignore[arg-type]
                 )
                 if status.returncode == 0 and not status.stdout.strip():
                     fetch = subprocess.run(
@@ -65,6 +79,7 @@ def _run_worker(root: Path, data_dir: Path) -> int:
                         text=True,
                         timeout=45,
                         check=False,
+                        **run_extra,  # type: ignore[arg-type]
                     )
                     if fetch.returncode == 0:
                         subprocess.run(
@@ -81,6 +96,7 @@ def _run_worker(root: Path, data_dir: Path) -> int:
                             text=True,
                             timeout=30,
                             check=False,
+                            **run_extra,  # type: ignore[arg-type]
                         )
         subprocess.run(
             ["uv", "sync", "--quiet", "--project", str(root)],
@@ -88,6 +104,7 @@ def _run_worker(root: Path, data_dir: Path) -> int:
             text=True,
             timeout=120,
             check=False,
+            **run_extra,  # type: ignore[arg-type]
         )
         _log(data_dir, "Background auto-update check completed.")
     except Exception as exc:  # noqa: BLE001
@@ -110,16 +127,8 @@ def _spawn_detached_worker(script_path: Path, root: Path, data_dir: Path) -> Non
         "stderr": subprocess.DEVNULL,
         "env": env,
         "close_fds": True,
+        **_no_window_kwargs(detached=True),
     }
-    if os.name == "nt":
-        creationflags = (
-            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        )
-        kwargs["creationflags"] = creationflags
-    else:
-        kwargs["start_new_session"] = True
 
     try:
         subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]

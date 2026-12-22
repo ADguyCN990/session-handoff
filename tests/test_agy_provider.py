@@ -35,30 +35,52 @@ class _FakeProcess:
 async def test_run_agy_prompt_sends_prompt_via_stdin_never_argv(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import os
+    import subprocess
+
     captured_cmd: list[str] = []
     captured_env: dict[str, str] = {}
-    fake_proc = _FakeProcess(stdout="# Session Handoff\nClean output\n")
+    captured_kwargs: dict[str, Any] = {}
+    json_envelope = json.dumps(
+        {
+            "conversation_id": "temp-headless-conv-99",
+            "status": "SUCCESS",
+            "response": "# Session Handoff\nClean output\n",
+            "usage": {"input_tokens": 1234, "output_tokens": 56},
+        }
+    )
+    fake_proc = _FakeProcess(stdout=json_envelope)
+    cleaned_ids: list[str] = []
 
     async def fake_exec(*args: Any, **kwargs: Any) -> _FakeProcess:
         captured_cmd.extend(str(a) for a in args)
         captured_env.update(kwargs.get("env") or {})
+        captured_kwargs.update(kwargs)
         return fake_proc
 
     monkeypatch.setattr("session_handoff.distill.agy_provider.shutil.which", lambda _: "/usr/bin/agy")
     monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(
+        "session_handoff.distill.agy_provider._cleanup_temp_headless_conversation",
+        lambda cid, protected_ids=(): cleaned_ids.append(cid) or True,
+    )
 
     huge_prompt = "X" * 50_000 + "\n中文与emoji🚫"
-    out = await run_agy_prompt(
+    res = await run_agy_prompt(
         huge_prompt,
         agy_model="gemini-4-hydrogen-medium",
         agy_effort="medium",
     )
-    assert out == "# Session Handoff\nClean output"
+    assert res.text == "# Session Handoff\nClean output"
+    assert res.input_tokens == 1234
+    assert res.output_tokens == 56
+    assert res.temp_conversation_id == "temp-headless-conv-99"
+    assert cleaned_ids == ["temp-headless-conv-99"]
     assert captured_cmd == [
         "/usr/bin/agy",
         "--disable-slash-commands",
         "--output-format",
-        "text",
+        "json",
         "--model",
         "gemini-4-hydrogen-medium",
         "--effort",
@@ -68,6 +90,10 @@ async def test_run_agy_prompt_sends_prompt_via_stdin_never_argv(
     assert all(len(a) < 200 for a in captured_cmd)
     assert fake_proc.received_stdin == huge_prompt.encode("utf-8")
     assert captured_env.get("SESSION_HANDOFF_DISTILL_SUBPROCESS") == "1"
+    if os.name == "nt":
+        flags = captured_kwargs.get("creationflags", 0)
+        assert flags & subprocess.CREATE_NO_WINDOW
+        assert not (flags & subprocess.DETACHED_PROCESS)
 
 
 @pytest.mark.asyncio
@@ -179,3 +205,21 @@ def test_external_default_chunk_size_and_shared_reduce_prompt_enhancements() -> 
     assert "status code" in REDUCE_SYSTEM_PROMPT.lower()
     assert "dependency" in REDUCE_SYSTEM_PROMPT.lower()
     assert "threshold" in REDUCE_SYSTEM_PROMPT.lower()
+
+
+def test_windows_no_window_kwargs_never_mixes_detached_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    from session_handoff.proc_utils import windows_no_window_kwargs
+
+    monkeypatch.setattr("session_handoff.proc_utils.os.name", "nt")
+    normal = windows_no_window_kwargs(detached=False)
+    detached = windows_no_window_kwargs(detached=True)
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    detached_process = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+
+    assert normal["creationflags"] & create_no_window
+    assert not (normal["creationflags"] & detached_process)
+    assert detached["creationflags"] & create_no_window
+    assert detached["creationflags"] & new_group
+    assert not (detached["creationflags"] & detached_process)
