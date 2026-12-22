@@ -25,12 +25,12 @@ _FILE_ANCHOR_RE = re.compile(
 )
 _PORT_RE = re.compile(
     r"(?:\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b|"
-    r"(?:port|端口)\s*[=:：]?\s*`?:?(\d{2,5})`?|"
+    r"(?:port|端口)\s*[=:：]?\s*`?:?(\d{2,5})(?!\.\d)`?\b|"
     r"`(:\d{4,5})`)",
     re.IGNORECASE,
 )
 _COMMIT_RE = re.compile(
-    r"(?:commit|sha|rev|hash|提交)\s*[=:：#]?\s*`?([0-9a-f]{7,40})`?",
+    r"(?:\b(?:commit|sha|rev|hash)|提交)\s*[=:：#]?\s*`?([0-9a-f]{7,40})`?",
     re.IGNORECASE,
 )
 _ENV_ASSIGN_RE = re.compile(r"\b([A-Z][A-Z0-9_]{2,}=[^\s`,;)\"']+)")
