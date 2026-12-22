@@ -342,6 +342,31 @@ async def test_mcp_app_test_provider_external_and_antigravity(
         )
         assert bad_res["ok"] is False
         assert "sk-bad-secret" not in json.dumps(bad_res)
+
+        # Malformed header value (non-HTTPError ValueError) must also redact api_key
+        malformed_res = await handle_tool_call(
+            "handoff_app_test_provider",
+            {"provider": "external", "base_url": f"http://{host}:{port}", "api_key": "sk-newline\r\nsecret"},
+        )
+        assert malformed_res["ok"] is False
+        assert "sk-newline" not in json.dumps(malformed_res)
     finally:
         srv.shutdown()
         srv.server_close()
+
+    # Antigravity CLI connectivity test (mocked subprocess)
+    class _FakeVerProc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"1.6.1\n", b""
+
+    async def fake_exec(*args, **kwargs):
+        return _FakeVerProc()
+
+    monkeypatch.setattr("session_handoff.mcp_server.shutil.which", lambda _: "/usr/bin/agy")
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
+    agy_res = await handle_tool_call("handoff_app_test_provider", {"provider": "antigravity"})
+    assert agy_res["ok"] is True
+    assert agy_res["provider"] == "antigravity"
+    assert "1.6.1" in agy_res["detail"]

@@ -8,6 +8,24 @@
   :root {
     color-scheme: light dark;
   }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --color-background-primary: #ffffff;
+      --color-background-secondary: #f8fafc;
+      --color-text-primary: #0f172a;
+      --color-text-secondary: #475569;
+      --color-border-primary: #cbd5e1;
+      --color-border-secondary: #e2e8f0;
+    }
+  }
+  html[data-theme="light"] {
+    --color-background-primary: #ffffff;
+    --color-background-secondary: #f8fafc;
+    --color-text-primary: #0f172a;
+    --color-text-secondary: #475569;
+    --color-border-primary: #cbd5e1;
+    --color-border-secondary: #e2e8f0;
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
@@ -147,6 +165,7 @@
             <option value="medium" selected>medium</option>
             <option value="high">high</option>
             <option value="xhigh">xhigh</option>
+            <option value="max">max</option>
             <option value="none">none</option>
             <option value="">(CLI default)</option>
           </select>

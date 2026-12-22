@@ -288,8 +288,8 @@ async def _test_provider_connectivity(args: dict[str, Any]) -> dict[str, Any]:
             "detail": f"HTTP {resp.status_code} from {url}",
             "latency_ms": latency_ms,
         }
-    except httpx.HTTPError as exc:
-        # Sanitize error so key is never echoed
+    except Exception as exc:  # noqa: BLE001
+        # Sanitize all exceptions so API key is never echoed
         safe_err = str(exc).replace(api_key, "***")
         return {
             "ok": False,

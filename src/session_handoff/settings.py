@@ -179,14 +179,17 @@ def save_credentials(api_key: str) -> None:
     path = _credentials_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(".json.tmp")
-    tmp_path.write_text(
-        json.dumps({"api_key": cleaned}, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    try:
-        os.chmod(tmp_path, 0o600)
-    except OSError:
-        pass
+    payload = json.dumps({"api_key": cleaned}, indent=2, ensure_ascii=False) + "\n"
+    if os.name != "nt":
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+    else:
+        tmp_path.write_text(payload, encoding="utf-8")
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
     tmp_path.replace(path)
     try:
         os.chmod(path, 0o600)

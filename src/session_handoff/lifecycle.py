@@ -318,13 +318,21 @@ def run_lifecycle(
             reduce_model=settings.reduce_model,
             max_bytes=options.max_bytes,
         )
-        handoff_text, _stats = asyncio.run(
-            distill_files(
-                [r.filepath for r in receipts],
-                output_path=out_path,
-                config=cfg,
+        try:
+            handoff_text, _stats = asyncio.run(
+                distill_files(
+                    [r.filepath for r in receipts],
+                    output_path=out_path,
+                    config=cfg,
+                )
             )
-        )
+        except Exception as exc:  # noqa: BLE001
+            return LifecycleResult(
+                ok=False,
+                error=f"Distillation failed: {exc}",
+                backup_receipts=receipts,
+                dry_run=options.dry_run,
+            )
         handoff_path = out_path
 
     needs_rpc = options.spawn_next or options.cleanup != "none"
