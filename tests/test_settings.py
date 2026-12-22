@@ -8,12 +8,18 @@ from pathlib import Path
 import pytest
 
 from session_handoff.settings import (
+    DEFAULT_AGY_EFFORT,
+    DEFAULT_AGY_MODEL,
     DEFAULT_BASE_URL,
     DEFAULT_MAP_MODEL,
+    DEFAULT_PROVIDER,
     DEFAULT_REDUCE_MODEL,
+    clear_credentials,
     get_status,
     load_settings,
+    mask_api_key,
     resolve_api_key,
+    save_credentials,
     save_settings,
 )
 
@@ -100,3 +106,59 @@ def test_api_key_resolution_priority_and_status_redaction(
     assert "sk-handoff-top-secret" not in serialized
     assert "sk-deepseek" not in serialized
     assert "sk-openai" not in serialized
+
+
+def test_v02_provider_defaults_and_credentials_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "plugin_data"
+    monkeypatch.setenv("PLUGIN_DATA", str(data_dir))
+    for var in ("HANDOFF_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    s = load_settings()
+    assert s.provider == DEFAULT_PROVIDER == "antigravity"
+    assert s.agy_model == DEFAULT_AGY_MODEL == "gemini-4-hydrogen-medium"
+    assert s.agy_effort == DEFAULT_AGY_EFFORT == "medium"
+
+    # Save API key to isolated credentials.json vault
+    save_credentials("sk-vault-secret-9876abcd")
+    cred_file = data_dir / "credentials.json"
+    assert cred_file.exists()
+    # settings.json must never contain the secret
+    save_settings(provider="external", agy_model="", agy_effort="high")
+    raw_settings = (data_dir / "settings.json").read_text(encoding="utf-8")
+    assert "sk-vault-secret-9876abcd" not in raw_settings
+
+    reloaded = load_settings()
+    assert reloaded.provider == "external"
+    assert reloaded.agy_model == ""
+    assert reloaded.agy_effort == "high"
+
+    # Vault key resolves when no env var is set
+    assert resolve_api_key() == ("sk-vault-secret-9876abcd", "credentials.json")
+    assert mask_api_key("sk-vault-secret-9876abcd") == "sk-••••abcd"
+    assert mask_api_key("short") == "••••"
+    assert mask_api_key(None) is None
+
+    status = get_status()
+    assert status["api_key_ready"] is True
+    assert status["api_key_source"] == "credentials.json"
+    assert status["api_key_masked"] == "sk-••••abcd"
+    assert status["vault_key_saved"] is True
+    assert status["env_override_active"] is False
+    assert "sk-vault-secret-9876abcd" not in json.dumps(status)
+
+    # Env var overrides vault key and reports env_override_active=True
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env-override-zzzz")
+    assert resolve_api_key() == ("sk-env-override-zzzz", "DEEPSEEK_API_KEY")
+    status_override = get_status()
+    assert status_override["env_override_active"] is True
+    assert status_override["vault_key_saved"] is True
+    assert "sk-env-override-zzzz" not in json.dumps(status_override)
+
+    # Clear credentials removes vault key
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    clear_credentials()
+    assert resolve_api_key() == (None, None)
+    assert get_status()["vault_key_saved"] is False
