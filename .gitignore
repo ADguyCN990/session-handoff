@@ -1,10 +1,33 @@
+# Python & virtualenv
 __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+*.egg-info/
+
+# Node / TypeScript build artifacts
 dist/
 build/
 node_modules/
-*.egg-info/
+
+# Internal design specs & implementation plans (local only; keep docs/BENCHMARK.md public)
+docs/spec*.md
+docs/plan*.md
+docs/superpowers/
+
+# Runtime state, private credentials, exports & benchmark scratch
+credentials.json
+settings.json
+update_state.json
+handoffs/
+exports/
+.tmp_benchmark/
+*_HANDOFF.md
+*_stats.json
+*.log
+
+# OS & editor junk
 .DS_Store
 Thumbs.db
+.idea/
+.vscode/
