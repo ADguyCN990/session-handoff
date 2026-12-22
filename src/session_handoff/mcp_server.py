@@ -260,6 +260,14 @@ async def _test_provider_connectivity(args: dict[str, Any]) -> dict[str, Any]:
             "latency_ms": round((time.monotonic() - t0) * 1000),
         }
 
+    if any(ch in api_key for ch in ("\r", "\n")):
+        return {
+            "ok": False,
+            "provider": "external",
+            "detail": "Invalid API key format (contains newline characters).",
+            "latency_ms": round((time.monotonic() - t0) * 1000),
+        }
+
     url = f"{base_url}/models"
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
@@ -289,8 +297,8 @@ async def _test_provider_connectivity(args: dict[str, Any]) -> dict[str, Any]:
             "latency_ms": latency_ms,
         }
     except Exception as exc:  # noqa: BLE001
-        # Sanitize all exceptions so API key is never echoed
-        safe_err = str(exc).replace(api_key, "***")
+        # Sanitize all exceptions (both raw and repr-escaped forms) so API key is never echoed
+        safe_err = str(exc).replace(api_key, "***").replace(repr(api_key).strip("'\""), "***")
         return {
             "ok": False,
             "provider": "external",
