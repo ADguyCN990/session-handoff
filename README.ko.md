@@ -25,7 +25,7 @@
 ## `v0.2.3` 주요 업데이트
 
 1. **Antigravity 4단계 무중단 라우팅 (`agy` CLI 없이도 동작)**: `find_agy_cli()` 통합 탐색, `agy` 미설치 + 외부 키 존재 시 `external` 자동 폴백, 둘 다 없을 때 `mode: "host_distill_required"` + 순수 코드 도구 `handoff_finalize` (`provider: "host_subagent"`)로 완전 처리.
-2. **`dsh` 네이티브 `ctx.llm` 재사용 + 4모드 자동 라우팅**: `packages/dsh-session-handoff`가 `dsh.bundle: "./cordis.patch.yml"` 규격에 맞춰 `auto | dsh | external | antigravity`를 지원(`dsh` 모드는 Python 없는 순수 TypeScript 실행).
+2. **`dsh` 네이티브 `ctx.llm` 재사용 + 4모드 자동 라우팅**: `packages/dsh-session-handoff`가 `dsh.bundle.patch: "./cordis.patch.yml"` 규격에 맞춰 `auto | dsh | external | antigravity`를 지원(`dsh` 모드는 Python 없는 순수 TypeScript 실행).
 3. **`v0.2.2` 핵심 강화 유지**: 명시적 핀 이전 `--transfer-pin`, 600초 MCP 타임아웃, `*_stats.json` 자동 저장.
 
 ---

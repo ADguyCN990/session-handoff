@@ -38,7 +38,9 @@
     "context-distillation"
   ],
   "dsh": {
-    "bundle": "./cordis.patch.yml",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "displayName": "Session Handoff",
     "entry": "./dist/src/index.js",
     "capabilities": [

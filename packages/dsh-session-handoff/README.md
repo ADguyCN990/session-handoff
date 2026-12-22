@@ -12,7 +12,7 @@ Lives in the `session-handoff` monorepo under `packages/dsh-session-handoff/` wi
 - **4-Mode Auto Routing (`auto | dsh | external | antigravity`)**:
   - `auto` (default): `ctx.llm ("dsh")` -> external API key (`"external"`) -> official `agy` CLI (`"antigravity"`).
   - If no distillation provider is available, returns clear guidance while keeping `handoff_preprocess` fully usable offline.
-- **Aligned `dsh.bundle` Manifest**: `package.json` points `"dsh": { "bundle": "./cordis.patch.yml" }` directly to the Cordis patch overlay.
+- **Aligned `dsh.bundle` Manifest**: `package.json` declares `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` pointing directly to the Cordis patch overlay.
 
 ---
 

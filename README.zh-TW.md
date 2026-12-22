@@ -25,7 +25,7 @@
 ## `v0.2.3` 更新重點
 
 1. **Antigravity 端 4 級零死角路由（無 `agy` CLI 亦可零設定完成）**：統一 `find_agy_cli()` 探測標準安裝路徑；無 `agy` 且具外部 Key 時自動平滑降級至 `external`；兩者皆無時返回 `mode: "host_distill_required"` 並搭配純程式碼工具 `handoff_finalize`（`provider: "host_subagent"`）完成落盤。
-2. **`dsh` 端原生複用 `ctx.llm` + 四值自動路由**：`packages/dsh-session-handoff` 對齊 `dsh.bundle: "./cordis.patch.yml"`，支援 `auto | dsh | external | antigravity`（`dsh` 模式 0 Python 純 TS 獨立執行）。
+2. **`dsh` 端原生複用 `ctx.llm` + 四值自動路由**：`packages/dsh-session-handoff` 對齊 `dsh.bundle.patch: "./cordis.patch.yml"`，支援 `auto | dsh | external | antigravity`（`dsh` 模式 0 Python 純 TS 獨立執行）。
 3. **延續 `v0.2.2` 核心加固**：顯式置頂移交 `--transfer-pin`、600 秒 MCP 逾時與伴隨 `*_stats.json` 自動落盤。
 
 ---

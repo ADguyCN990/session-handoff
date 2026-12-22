@@ -35,7 +35,7 @@
    - **L1/L2（智能平滑降级）**：自动路由下若未安装 `agy` 但检测到外部 API Key，自动平滑降级到 `external` 并记录 `fallbackReason: "agy_cli_not_found"`。
    - **L3（纯 GUI 零配置兜底 + `handoff_finalize`）**：既无 `agy` 又无外部 Key 时，`handoff_prepare` 完成安全锁 ① 备份 + Stage 1 预处理并返回 `mode: "host_distill_required"`；宿主模型或 `invoke_subagent` 读取 `distill_prompt.md` 生成草稿后调用纯代码工具 `handoff_finalize`（0 LLM / 0 网络）核验尾部实体、硬裁剪字节上限并落盘 `HANDOFF.md` 与 `*_stats.json`（`provider: "host_subagent"`）。
 2. **`dsh` 端原生复用 `ctx.llm` + 四值自动路由**：
-   - `packages/dsh-session-handoff` 对齐 `dsh.bundle: "./cordis.patch.yml"`，声明可选注入 `inject = { optional: ["llm", "tools"] }`，升级为 `auto | dsh | external | antigravity` 四值路由（默认 `auto` 优先走 `ctx.llm` 纯 TypeScript 零 Python 原生蒸馏）。
+   - `packages/dsh-session-handoff` 对齐 `dsh.bundle.patch: "./cordis.patch.yml"`，声明可选注入 `inject = { optional: ["llm", "tools"] }`，升级为 `auto | dsh | external | antigravity` 四值路由（默认 `auto` 优先走 `ctx.llm` 纯 TypeScript 零 Python 原生蒸馏）。
 3. **延续 `v0.2.2` 核心加固**：显式置顶移交 `--transfer-pin`、600 秒 MCP 超时（`timeoutSeconds: 600`）与伴随 `*_stats.json` 自动落盘。
 
 ---

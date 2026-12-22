@@ -52,7 +52,7 @@ Long-running engineering conversations degrade over time: stale architecture pro
   - **L1/L2 (Smooth Auto Fallback)**: Under `auto`/default routing, if `agy` is missing while an external API key exists, automatically falls back to `external` and records `fallbackReason: "agy_cli_not_found"`.
   - **L3 (Pure GUI Zero-Config Host Fallback)**: If neither `agy` nor an external key exists, `handoff_prepare` executes Lock ① backups + Stage-1 preprocessing and returns `mode: "host_distill_required"` with `distill_prompt.md`. The host agent or `invoke_subagent` distills the draft and calls pure-code `handoff_finalize` (0 LLM / 0 network) to verify tail provenance, enforce `max_bytes`, and persist `HANDOFF.md` + `*_stats.json` (`provider: "host_subagent"`).
 - **DeepSeek Harness (`dsh`) Native `ctx.llm` + 4-Mode Auto Routing**:
-  - `packages/dsh-session-handoff` aligns `"dsh": { "bundle": "./cordis.patch.yml" }`, declares `inject = { optional: ["llm", "tools"] }`, and upgrades to `auto | dsh | external | antigravity`. Under `dsh`, runs a pure TypeScript pipeline (0 Python / 0 `uv`) via `ctx.llm` (`complete` / `chat` / `generate` / `nativeCall` / `stream`).
+  - `packages/dsh-session-handoff` aligns `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }`, declares `inject = { optional: ["llm", "tools"] }`, and upgrades to `auto | dsh | external | antigravity`. Under `dsh`, runs a pure TypeScript pipeline (0 Python / 0 `uv`) via `ctx.llm` (`complete` / `chat` / `generate` / `nativeCall` / `stream`).
 - **Carried Over from `v0.2.2`**: Explicit `--transfer-pin` (fail-closed UTF-8 pin transfer), 600s MCP timeout (`timeoutSeconds: 600`), and automatic companion `*_stats.json` persistence.
 
 ---

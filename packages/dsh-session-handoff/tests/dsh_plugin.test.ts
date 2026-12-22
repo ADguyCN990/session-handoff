@@ -25,10 +25,10 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
     const pkgPath = path.resolve("package.json");
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as {
       version: string;
-      dsh: { bundle: string };
+      dsh: { bundle: { patch: string } };
     };
     assert.equal(pkg.version, "0.2.3");
-    assert.equal(pkg.dsh.bundle, "./cordis.patch.yml");
+    assert.equal(pkg.dsh.bundle.patch, "./cordis.patch.yml");
 
     const registered: CordisToolSpec[] = [];
     const cfg = apply({

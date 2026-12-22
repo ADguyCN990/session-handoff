@@ -25,7 +25,7 @@
 ## `v0.2.3` の主な変更点
 
 1. **Antigravity 4 段階ゼロデッドエンドルーティング（`agy` CLI 未導入でも動作）**：`find_agy_cli()` で標準パスを統一探索。`agy` 不在＋外部キー有りの場合は `external` へ自動フォールバック、両方不在の場合は `mode: "host_distill_required"` + 純コード検証ツール `handoff_finalize`（`provider: "host_subagent"`）で完結。
-2. **`dsh` ネイティブ `ctx.llm` 再利用 + 4 値自動ルーティング**：`packages/dsh-session-handoff` が `dsh.bundle: "./cordis.patch.yml"` に準拠し、`auto | dsh | external | antigravity` に対応（`dsh` モードは Python 不要の純 TypeScript で完結）。
+2. **`dsh` ネイティブ `ctx.llm` 再利用 + 4 値自動ルーティング**：`packages/dsh-session-handoff` が `dsh.bundle.patch: "./cordis.patch.yml"` に準拠し、`auto | dsh | external | antigravity` に対応（`dsh` モードは Python 不要の純 TypeScript で完結）。
 3. **`v0.2.2` からの継続強化**：明示的ピン引き継ぎ `--transfer-pin`、600 秒 MCP タイムアウト、`*_stats.json` 自動保存。
 
 ---
