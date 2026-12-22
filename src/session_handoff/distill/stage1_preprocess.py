@@ -128,14 +128,14 @@ def extract_atomic_facts(text: str) -> AtomicFactIndex:
 
 
 def split_tail_passthrough(text: str, tail_passthrough_bytes: int = 28_000) -> tuple[str, str]:
-    """Split a session into (head_for_map, verbatim_tail_passthrough) aligned on turn/paragraph boundary."""
+    """Split a session into (head_for_map, verbatim_tail_passthrough) strictly <= tail_passthrough_bytes."""
     raw_bytes = text.encode("utf-8")
     if len(raw_bytes) <= tail_passthrough_bytes:
         return "", text
 
-    # Split into turn/paragraph units so we never slice mid-sentence or mid-UTF-8 char
+    # Prefer turn boundaries; fall back to paragraph boundaries if the last turn alone exceeds budget
     segments = re.split(r"(?=\n###\s+(?:👤|🤖))", text)
-    if len(segments) <= 1:
+    if len(segments) <= 1 or len(segments[-1].encode("utf-8")) > tail_passthrough_bytes:
         segments = re.split(r"(\n\s*\n)", text)
 
     tail_parts: list[str] = []
@@ -145,7 +145,7 @@ def split_tail_passthrough(text: str, tail_passthrough_bytes: int = 28_000) -> t
     for i in range(len(segments) - 1, -1, -1):
         seg = segments[i]
         seg_bytes = len(seg.encode("utf-8"))
-        if tail_parts and tail_bytes + seg_bytes > tail_passthrough_bytes:
+        if tail_bytes + seg_bytes > tail_passthrough_bytes:
             break
         tail_parts.append(seg)
         tail_bytes += seg_bytes
@@ -155,7 +155,7 @@ def split_tail_passthrough(text: str, tail_passthrough_bytes: int = 28_000) -> t
     head = "".join(segments[:split_idx]).strip()
     tail = "".join(tail_parts).strip()
 
-    # Safety fallback if single huge segment exceeded budget
+    # Safety fallback if a single indivisible paragraph exceeds tail_passthrough_bytes
     if not tail:
         tail = raw_bytes[-tail_passthrough_bytes:].decode("utf-8", errors="ignore").strip()
         head = raw_bytes[:-tail_passthrough_bytes].decode("utf-8", errors="ignore").strip()

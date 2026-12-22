@@ -166,10 +166,13 @@ def run_reap_self(
             return False
 
         if _run_state(conv) == "RUN_STATE_IDLE":
-            if cleanup == "delete":
-                client.delete_conversation(conv_id)
-            elif cleanup == "archive":
-                client.update_conversation(conv_id, annotations={"archived": True})
+            try:
+                if cleanup == "delete":
+                    client.delete_conversation(conv_id)
+                elif cleanup == "archive":
+                    client.update_conversation(conv_id, annotations={"archived": True})
+            except ConversationServiceError:
+                return False
             return True
 
         time.sleep(max(0.02, poll_interval))
@@ -205,6 +208,14 @@ def run_lifecycle(
         if options.project_id is not None
         else os.environ.get("ANTIGRAVITY_PROJECT_ID", "").strip()
     )
+
+    # Lock ②b fail-closed: --retire-self requires a resolvable self conversation ID
+    if options.retire_self and not self_id:
+        return LifecycleResult(
+            ok=False,
+            error="Safety Lock ②: --retire-self requires ANTIGRAVITY_CONVERSATION_ID (or self_conv_id).",
+            dry_run=options.dry_run,
+        )
 
     # Build ordered deduplicated target list
     target_ids: list[str] = []
@@ -270,6 +281,13 @@ def run_lifecycle(
             )
         handoff_path = options.prepared_handoff
         handoff_text = handoff_path.read_text(encoding="utf-8")
+        if not handoff_text.strip():
+            return LifecycleResult(
+                ok=False,
+                error=f"Prepared handoff file contains only whitespace: {options.prepared_handoff}",
+                backup_receipts=receipts,
+                dry_run=options.dry_run,
+            )
     elif options.output_path is not None or options.spawn_next:
         api_key, _ = resolve_api_key()
         if not api_key:
@@ -342,6 +360,8 @@ def run_lifecycle(
         for cid, conv in conv_states.items():
             if _is_protected(conv):
                 res.skipped_protected.append(cid)
+            elif bool(self_id) and cid == self_id and not options.retire_self:
+                res.skipped_running.append(cid)
             elif cid != self_id and _run_state(conv) != "RUN_STATE_IDLE":
                 res.skipped_running.append(cid)
         return res

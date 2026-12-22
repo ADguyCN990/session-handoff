@@ -14,6 +14,7 @@ from session_handoff.distill.stage3_reduce import ReduceRunner, reduce_to_handof
 from session_handoff.distill.stage4_provenance import (
     SupplementRunner,
     enforce_utf8_byte_budget,
+    find_missing_tail_entities,
     verify_and_supplement_provenance,
 )
 from session_handoff.settings import DEFAULT_BASE_URL, DEFAULT_MAP_MODEL, DEFAULT_REDUCE_MODEL
@@ -93,6 +94,7 @@ async def distill_sessions(
     )
 
     final_md = enforce_utf8_byte_budget(verified_md, max_bytes=config.max_bytes)
+    missing_after = find_missing_tail_entities(final_md, s1.tail_entities)
 
     elapsed = round(time.monotonic() - t0, 3)
     output_bytes = len(final_md.encode("utf-8"))

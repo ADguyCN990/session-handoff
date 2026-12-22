@@ -45,6 +45,7 @@ run the CLI with `--prepared-handoff <handoff_path>`:
 uv run --project "$PLUGIN_ROOT" session-handoff run \
   --conv-ids "<id1,id2,...>" \
   --prepared-handoff "<path-to-HANDOFF.md>" \
+  --project-id "$ANTIGRAVITY_PROJECT_ID" \
   --spawn-next \
   --next-title "<succinct successor title>" \
   --cleanup none

@@ -60,3 +60,15 @@ def test_preprocess_sessions_carves_tail_passthrough_and_extracts_tail_entities(
     # History before tail is split into chronologically labeled chunks
     assert len(result.history_chunks) >= 1
     assert result.history_chunks[0].timeline_label.startswith("[Session #1 / Chunk #1]")
+
+
+def test_split_tail_passthrough_caps_oversized_single_tail_turn() -> None:
+    """Even a single 50KB final turn must never exceed tail_passthrough_bytes."""
+    from session_handoff.distill.stage1_preprocess import split_tail_passthrough
+
+    huge_turn = "### 🤖 Assistant (2026-12-20 10:00:00)\n\n" + ("A" * 5000 + "\n\n") * 10
+    head, tail = split_tail_passthrough(huge_turn, tail_passthrough_bytes=6000)
+
+    assert len(tail.encode("utf-8")) <= 6000
+    assert len(tail) > 0
+    assert len(head) > 0

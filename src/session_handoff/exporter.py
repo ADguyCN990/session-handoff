@@ -148,7 +148,7 @@ def extract_messages_from_db(db_path: Path) -> tuple[list[dict[str, str]], str |
     rows: list[tuple[Any, Any, Any]] = []
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
         cursor = conn.cursor()
         cursor.execute("SELECT idx, step_type, step_payload FROM steps ORDER BY CAST(idx AS INTEGER) ASC")
         rows = cursor.fetchall()

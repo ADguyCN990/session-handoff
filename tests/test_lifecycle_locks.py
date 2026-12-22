@@ -343,3 +343,37 @@ def test_lock2b_retire_self_defers_deletion_to_reap_self_until_idle(
     t.join(timeout=2.0)
     assert reaped is True
     assert [c["conversationId"] for c in mock_srv.calls_for("DeleteConversation")] == [self_id]
+
+
+def test_retire_self_fails_closed_when_self_conv_id_missing(
+    mock_srv: MockConversationServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTIGRAVITY_CONVERSATION_ID", raising=False)
+    brain_dir = tmp_path / "brain"
+    cid = "other-idle-conv"
+    mock_srv.conversations[cid] = {
+        "id": cid,
+        "annotations": {"pinned": False, "starred": False},
+        "state": {"runState": "RUN_STATE_IDLE"},
+    }
+    _seed_jsonl(brain_dir, cid)
+    handoff_file = tmp_path / "HANDOFF.md"
+    handoff_file.write_text("# Session Handoff\nBody", encoding="utf-8")
+
+    res = run_lifecycle(
+        LifecycleOptions(
+            conv_ids=[cid],
+            retire_self=True,
+            export_dir=tmp_path / "exports",
+            prepared_handoff=handoff_file,
+            spawn_next=True,
+            cleanup="delete",
+            ls_address=mock_srv.address,
+            csrf_token="tok-5",
+            conversations_dir=tmp_path / "convs",
+            brain_dir=brain_dir,
+        )
+    )
+    assert res.ok is False
+    assert mock_srv.calls_for("DeleteConversation") == []
+    assert mock_srv.calls_for("CreateConversation") == []

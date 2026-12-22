@@ -99,6 +99,44 @@ def test_mcp_stdio_subprocess_handshake_and_stdout_purity(tmp_path: Path) -> Non
     assert (tmp_path / "plugin_data" / "settings.json").exists()
 
 
+def test_mcp_stdio_subprocess_handles_utf8_chinese_and_emoji_on_windows_codepage(
+    tmp_path: Path,
+) -> None:
+    """MCP stdout must emit valid UTF-8 JSON-RPC even with Chinese + 4-byte emoji without PYTHONUTF8."""
+    env = os.environ.copy()
+    env["PLUGIN_DATA"] = str(tmp_path / "plugin_data")
+    env.pop("PYTHONUTF8", None)
+    env["PYTHONIOENCODING"] = ""
+
+    emoji_dir = str(tmp_path / "导出_🚫_🔎_exports")
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "handoff_configure", "arguments": {"export_dir": emoji_dir}},
+        },
+    ]
+    stdin_bytes = ("\n".join(json.dumps(r, ensure_ascii=False) for r in requests) + "\n").encode("utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "session_handoff.cli", "mcp"],
+        input=stdin_bytes,
+        capture_output=True,
+        env=env,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr: {proc.stderr.decode('utf-8', errors='replace')}"
+    stdout_text = proc.stdout.decode("utf-8")
+    lines = [ln for ln in stdout_text.splitlines() if ln.strip()]
+    assert len(lines) == 2
+    parsed = json.loads(lines[1])
+    cfg_payload = json.loads(parsed["result"]["content"][0]["text"])
+    assert cfg_payload["configured_settings"]["export_dir"] == emoji_dir
+
+
 @pytest.mark.asyncio
 async def test_mcp_handoff_prepare_exports_distills_and_writes_handoff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

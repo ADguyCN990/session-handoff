@@ -291,8 +291,19 @@ async def _process_request(req: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _ensure_utf8_stdio() -> None:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def serve_stdio() -> int:
     """Run the JSON-RPC 2.0 MCP server on stdin/stdout until EOF."""
+    _ensure_utf8_stdio()
     loop = asyncio.new_event_loop()
     try:
         for raw_line in sys.stdin:
