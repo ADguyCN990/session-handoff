@@ -35,7 +35,14 @@ import type {
 export const name = "session-handoff";
 export const version = "0.2.3";
 export const reusable = false;
-export const inject = { optional: ["llm", "tools"] } as const;
+// Cordis requires array syntax for `inject`; optional `llm` is dynamically probed via `ctx.get?.("llm") ?? ctx.llm`.
+export const inject = ["tools"] as const;
+
+export function getCtxLlm(ctx: CordisContext): import("./types.js").CordisLlmService | undefined {
+  const fromGetter = typeof ctx.get === "function" ? ctx.get("llm") : undefined;
+  const candidate = (fromGetter ?? ctx.llm) as import("./types.js").CordisLlmService | undefined;
+  return isLlmServiceUsable(candidate) ? candidate : undefined;
+}
 
 export const DEFAULT_CONFIG: HandoffPluginConfig = {
   provider: "auto",
@@ -118,7 +125,7 @@ export function resolveEffectiveProvider(
 ): { provider: "dsh" | "external" | "antigravity" | "none"; reason: string } {
   const desired = requested ?? config.provider ?? "auto";
   const env = probe.env ?? process.env;
-  const llmReady = isLlmServiceUsable(ctx.llm);
+  const llmReady = Boolean(getCtxLlm(ctx));
   const extKeyReady = hasExternalApiKey(env);
   const agyReady = probe.agyPath !== undefined ? Boolean(probe.agyPath) : Boolean(detectAgyCli(env));
 
@@ -188,7 +195,7 @@ export function apply(
         plugin: name,
         version,
         config,
-        ctxLlmReady: isLlmServiceUsable(ctx.llm),
+        ctxLlmReady: Boolean(getCtxLlm(ctx)),
         externalKeyReady: hasExternalApiKey(),
         effectiveProvider: resolved.provider,
         routingReason: resolved.reason,
@@ -284,7 +291,8 @@ export function apply(
         };
       }
 
-      if (resolved.provider === "dsh" && isLlmServiceUsable(ctx.llm)) {
+      const activeLlm = getCtxLlm(ctx);
+      if (resolved.provider === "dsh" && activeLlm) {
         const sessions: SessionInput[] =
           inlineSessions.length > 0
             ? inlineSessions
@@ -295,7 +303,7 @@ export function apply(
         if (sessions.length === 0) {
           return { ok: false, error: "Either `sessions` or `inputs` must be a non-empty array." };
         }
-        const nativeRes = await distillWithDshLlm(sessions, ctx.llm, {
+        const nativeRes = await distillWithDshLlm(sessions, activeLlm, {
           outputPath: outputPath || undefined,
           maxBytes,
           llmProvider,
@@ -327,7 +335,7 @@ export function apply(
   });
 
   log?.info(
-    `Loaded ${name} v${version} (provider=${config.provider}, ctx.llm=${isLlmServiceUsable(ctx.llm)}, timeout=${config.timeoutSeconds}s)`,
+    `Loaded ${name} v${version} (provider=${config.provider}, ctx.llm=${Boolean(getCtxLlm(ctx))}, timeout=${config.timeoutSeconds}s)`,
   );
   return config;
 }

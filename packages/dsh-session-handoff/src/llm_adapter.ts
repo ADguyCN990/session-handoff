@@ -139,34 +139,52 @@ function extractDeltaFromChunk(chunk: unknown): {
   }
   const obj = chunk as Record<string, unknown>;
   const usage = extractUsage(obj);
-  const chunkType = typeof obj.type === "string" ? obj.type : "";
+  const chunkType = typeof obj.type === "string" ? obj.type.trim().toLowerCase() : "";
 
-  // DSH 0.3.0 StreamChunk: { type: "text-delta", text: "..." } or { type: "text-delta", delta: "..." }
-  if (chunkType === "text-delta" || chunkType === "text_delta" || chunkType === "text") {
-    const piece =
-      typeof obj.text === "string"
-        ? obj.text
-        : typeof obj.delta === "string"
-          ? obj.delta
-          : typeof obj.content === "string"
-            ? obj.content
-            : "";
-    return { delta: piece, ...usage };
-  }
-  if (chunkType === "usage" || chunkType === "finish" || chunkType === "block-start" || chunkType === "block-end") {
+  if (chunkType) {
+    // Fail loudly when stream terminates with error or aborted
+    if (chunkType === "error" || chunkType === "aborted" || chunkType === "abort") {
+      const detail =
+        typeof obj.error === "string"
+          ? obj.error
+          : obj.error && typeof obj.error === "object" && typeof (obj.error as Record<string, unknown>).message === "string"
+            ? String((obj.error as Record<string, unknown>).message)
+            : typeof obj.message === "string"
+              ? obj.message
+              : typeof obj.reason === "string"
+                ? obj.reason
+                : chunkType;
+      throw new Error(`DSH ctx.llm.stream terminated with ${chunkType}: ${detail}`);
+    }
+
+    if (chunkType === "finish" || chunkType === "done" || chunkType === "end") {
+      const reason = String(obj.reason ?? obj.finishReason ?? obj.finish_reason ?? "").toLowerCase();
+      if (reason === "error" || reason === "aborted" || reason === "abort") {
+        const detail = typeof obj.message === "string" ? obj.message : reason;
+        throw new Error(`DSH ctx.llm.stream finished with ${reason}: ${detail}`);
+      }
+      return { delta: "", ...usage };
+    }
+
+    // Strictly accept ONLY final answer text deltas; ignore reasoning-delta / thinking / tool-call deltas
+    if (chunkType === "text-delta" || chunkType === "text_delta" || chunkType === "text") {
+      const piece =
+        typeof obj.text === "string"
+          ? obj.text
+          : typeof obj.delta === "string"
+            ? obj.delta
+            : typeof obj.content === "string"
+              ? obj.content
+              : "";
+      return { delta: piece, ...usage };
+    }
+
+    // All other typed chunks (reasoning-delta, tool-call-delta, block-start, block-end, usage, etc.)
+    // contribute zero answer text while still allowing usage accounting.
     return { delta: "", ...usage };
   }
 
-  // Generic / OpenAI-style chunk shapes
-  if (typeof obj.delta === "string") {
-    return { delta: obj.delta, ...usage };
-  }
-  if (typeof obj.text === "string") {
-    return { delta: obj.text, ...usage };
-  }
-  if (typeof obj.content === "string") {
-    return { delta: obj.content, ...usage };
-  }
+  // Untyped OpenAI-style / generic chunk shapes
   if (Array.isArray(obj.choices) && obj.choices.length > 0) {
     const first = obj.choices[0] as Record<string, unknown>;
     if (first?.delta && typeof first.delta === "object") {
@@ -175,6 +193,16 @@ function extractDeltaFromChunk(chunk: unknown): {
         return { delta: c, ...usage };
       }
     }
+    return { delta: "", ...usage };
+  }
+  if (typeof obj.delta === "string") {
+    return { delta: obj.delta, ...usage };
+  }
+  if (typeof obj.text === "string") {
+    return { delta: obj.text, ...usage };
+  }
+  if (typeof obj.content === "string") {
+    return { delta: obj.content, ...usage };
   }
   return { delta: "", ...usage };
 }

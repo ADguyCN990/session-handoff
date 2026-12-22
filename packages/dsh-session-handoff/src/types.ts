@@ -117,6 +117,7 @@ export interface CordisLogger {
 
 export interface CordisContext {
   llm?: CordisLlmService;
+  get?: (name: string) => unknown;
   registerTool?: (tool: CordisToolSpec) => void;
   tools?: {
     register: (tool: CordisToolSpec) => void;

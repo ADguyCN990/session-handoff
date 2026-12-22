@@ -8,7 +8,7 @@ Lives in the `session-handoff` monorepo under `packages/dsh-session-handoff/` wi
 
 ## Features (`v0.2.3`)
 
-- **Native Cordis `ctx.llm` Reuse (0 Python / 0 `uv`)**: Declares optional dependency injection `inject = { optional: ["llm", "tools"] }` and adapts upstream `ctx.llm` signatures (`complete`, `chat`, `generate`, `nativeCall`, `stream`) to run Stage-1 preprocessing, Later-Wins distillation, Stage-4 tail-entity verification, UTF-8 byte-budget clamping, and companion `*_stats.json` persistence (`provider: "dsh"`) natively in TypeScript.
+- **Native Cordis `ctx.llm` Reuse (0 Python / 0 `uv`)**: Declares `inject = ["tools"]` and dynamically resolves optional `llm` via `ctx.get?.("llm") ?? ctx.llm`, consuming DSH 0.3.0+ `ctx.llm.stream({ provider, model, system, messages })` (`text-delta` only, ignoring `reasoning-delta` / `tool-call-delta`, failing loudly on `error` / `aborted`) to run Stage-1 preprocessing, Later-Wins distillation, Stage-4 tail-entity verification, UTF-8 byte-budget clamping, and companion `*_stats.json` persistence (`provider: "dsh"`) natively in TypeScript.
 - **4-Mode Auto Routing (`auto | dsh | external | antigravity`)**:
   - `auto` (default): `ctx.llm ("dsh")` -> external API key (`"external"`) -> official `agy` CLI (`"antigravity"`).
   - If no distillation provider is available, returns clear guidance while keeping `handoff_preprocess` fully usable offline.

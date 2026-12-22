@@ -19,7 +19,7 @@
   - **L2**：无 `agy` 但检测到外部 API Key 时自动平滑降级到 `external`（并在 `stats.json` 记录 `fallbackReason: "agy_cli_not_found"`）；
   - **L3**：既无 `agy` 又无外部 Key 的纯 GUI 用户，自动完成安全锁 ① 备份 + Stage 1 预处理并返回 `mode: "host_distill_required"`，由宿主模型/子智能体生成草稿后调用纯代码 `handoff_finalize` 校验落盘（`provider: "host_subagent"`）。
 - **dsh 端原生复用 `ctx.llm` + 四值自动路由**：
-  - `packages/dsh-session-handoff` 声明可选注入 `inject = { optional: ["llm", "tools"] }`，支持 `auto | dsh | external | antigravity` 四值路由；默认 `auto` 优先走 `ctx.llm`（0 Python / 0 `uv` 纯 TS 原生蒸馏），其次外部 Key，再其次 `agy` CLI。
+  - `packages/dsh-session-handoff` 声明 `inject = ["tools"]` 并通过 `ctx.get("llm")` 动态获取可选模型服务，支持 `auto | dsh | external | antigravity` 四值路由；默认 `auto` 优先走 `ctx.llm.stream`（仅采集最终 `text-delta`，0 Python / 0 `uv` 纯 TS 原生蒸馏），其次外部 Key，再其次 `agy` CLI。
 - **可视化 MCP App 设置面板（`/handoff config`）**：通过 `ui://session-handoff/settings.html` 一键切换引擎与模型，API Key 仅通过 `APP_ONLY` 工具写入 `${PLUGIN_DATA}/credentials.json`（`0600`），永不进入对话上下文。
 - **v0.2.2 真机痛点加固**：
   - **显式置顶移交（`--transfer-pin`）**：默认死守安全锁 ③（`pinned`/`starred` 绝不删）；仅在同时显式传入 `--spawn-next --transfer-pin` 时，先通过原生 UTF-8 JSON 给新会话置顶并保留中文标题，失败则 fail-closed 中止，成功后仅解除非 `starred` 的旧置顶会话。
@@ -52,7 +52,7 @@ Long-running engineering conversations degrade over time: stale architecture pro
   - **L1/L2 (Smooth Auto Fallback)**: Under `auto`/default routing, if `agy` is missing while an external API key exists, automatically falls back to `external` and records `fallbackReason: "agy_cli_not_found"`.
   - **L3 (Pure GUI Zero-Config Host Fallback)**: If neither `agy` nor an external key exists, `handoff_prepare` executes Lock ① backups + Stage-1 preprocessing and returns `mode: "host_distill_required"` with `distill_prompt.md`. The host agent or `invoke_subagent` distills the draft and calls pure-code `handoff_finalize` (0 LLM / 0 network) to verify tail provenance, enforce `max_bytes`, and persist `HANDOFF.md` + `*_stats.json` (`provider: "host_subagent"`).
 - **DeepSeek Harness (`dsh`) Native `ctx.llm` + 4-Mode Auto Routing**:
-  - `packages/dsh-session-handoff` aligns `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }`, declares `inject = { optional: ["llm", "tools"] }`, and upgrades to `auto | dsh | external | antigravity`. Under `dsh`, runs a pure TypeScript pipeline (0 Python / 0 `uv`) via `ctx.llm` (`complete` / `chat` / `generate` / `nativeCall` / `stream`).
+  - `packages/dsh-session-handoff` aligns `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }`, declares `inject = ["tools"]` with dynamic `ctx.get("llm")` resolution, and upgrades to `auto | dsh | external | antigravity`. Under `dsh`, runs a pure TypeScript pipeline (0 Python / 0 `uv`) via DSH 0.3.0+ `ctx.llm.stream` (`text-delta` only, ignoring `reasoning-delta`).
 - **Carried Over from `v0.2.2`**: Explicit `--transfer-pin` (fail-closed UTF-8 pin transfer), 600s MCP timeout (`timeoutSeconds: 600`), and automatic companion `*_stats.json` persistence.
 
 ---
