@@ -1,4 +1,4 @@
-# Session Handoff (`v0.2.2`)
+# Session Handoff (`v0.2.3`)
 
 <p align="center">
   <a href="./README.md">English</a> ·
@@ -28,21 +28,15 @@
 
 ---
 
-## `v0.2.2` 新增与加固
+## `v0.2.3` 零死角体验升级
 
-1. **显式置顶移交（`--transfer-pin`）**：
-   - 默认仍严格执行安全锁 ③（`pinned: true` / `starred: true` 绝不删、记入 `skipped_protected`）。
-   - 仅当 CLI (`run`/`lifecycle`) 同时显式传入 `--spawn-next --transfer-pin` 时：
-     - 由 Python `ConversationClient`（原生 UTF-8 JSON）自动给新会话设置 `pinned: true` 并完整保留中文/Emoji 标题；
-     - 若新会话置顶失败，立即 **fail-closed 中止**，绝不解除任何旧会话置顶或执行删除；
-     - 仅对非 `starred` 的旧 `pinned` 会话在通过安全锁 ②（`RUN_STATE_IDLE` / `reap-self`）前解除置顶；`starred: true` 始终绝对受保护。
-   - **Windows PowerShell 5.1 提示**：严禁在 PowerShell 5.1 中用 `Invoke-RestMethod` 手写带中文 `-Body` 的 `UpdateConversation` 请求（默认 ANSI/ASCII 编码会将中文标题覆写成 `????`），请始终使用 `session-handoff run --transfer-pin`。
-2. **MCP 长时合压超时配置（`timeoutSeconds: 600`）**：
-   - `mcp_config.json` 为 `handoff` 服务显式配置 `"timeoutSeconds": 600`，适配 900 KB+ 多代超长合压，避免 3 分钟误报超时。
-3. **蒸馏统计 `*_stats.json` 自动落盘**：
-   - `handoff_prepare`（MCP）与 `lifecycle.py` 每次调用 `distill_files()` 时自动伴随写出 `*_stats.json`（含 `elapsedSec`、`apiCalls`、`promptTokens`、`completionTokens`、`provider`、`inputBytes`、`outputBytes`），即使前端超时也能离线精确查账。
-4. **同仓 Monorepo（`packages/dsh-session-handoff`）**：
-   - 提供纯 TypeScript 的 DeepSeek Harness (`dsh`) / Cordis 插件适配包，与根目录 Antigravity 插件互不干扰。
+1. **Antigravity 端 4 级零死角路由（无 `agy` CLI 也能零配置跑通）**：
+   - **L0（`find_agy_cli()` 统一收口）**：按序探测 `AGY_CLI_PATH`、`PATH` 与官方默认安装目录（Windows `%LOCALAPPDATA%\agy\bin\agy.exe`、`%USERPROFILE%\.agy\bin\agy.exe`；macOS/Linux `~/.local/bin/agy`、`/opt/homebrew/bin/agy`、`/usr/local/bin/agy`），消除 PATH 假阴性。
+   - **L1/L2（智能平滑降级）**：自动路由下若未安装 `agy` 但检测到外部 API Key，自动平滑降级到 `external` 并记录 `fallbackReason: "agy_cli_not_found"`。
+   - **L3（纯 GUI 零配置兜底 + `handoff_finalize`）**：既无 `agy` 又无外部 Key 时，`handoff_prepare` 完成安全锁 ① 备份 + Stage 1 预处理并返回 `mode: "host_distill_required"`；宿主模型或 `invoke_subagent` 读取 `distill_prompt.md` 生成草稿后调用纯代码工具 `handoff_finalize`（0 LLM / 0 网络）核验尾部实体、硬裁剪字节上限并落盘 `HANDOFF.md` 与 `*_stats.json`（`provider: "host_subagent"`）。
+2. **`dsh` 端原生复用 `ctx.llm` + 四值自动路由**：
+   - `packages/dsh-session-handoff` 对齐 `dsh.bundle: "./cordis.patch.yml"`，声明可选注入 `inject = { optional: ["llm", "tools"] }`，升级为 `auto | dsh | external | antigravity` 四值路由（默认 `auto` 优先走 `ctx.llm` 纯 TypeScript 零 Python 原生蒸馏）。
+3. **延续 `v0.2.2` 核心加固**：显式置顶移交 `--transfer-pin`、600 秒 MCP 超时（`timeoutSeconds: 600`）与伴随 `*_stats.json` 自动落盘。
 
 ---
 

@@ -2,7 +2,7 @@
  * Core Cordis & Session Handoff type definitions for DeepSeek Harness (dsh).
  */
 
-export type HandoffProvider = "auto" | "antigravity" | "external";
+export type HandoffProvider = "auto" | "dsh" | "external" | "antigravity";
 
 export interface HandoffPluginConfig {
   provider: HandoffProvider;
@@ -11,6 +11,7 @@ export interface HandoffPluginConfig {
   autoWriteStats: boolean;
   pythonCommand: string;
   projectRoot: string;
+  model?: string;
   exportDir?: string;
 }
 
@@ -38,6 +39,34 @@ export interface DistillStats {
   promptTokens: number;
   completionTokens: number;
   provider: string;
+  missingTailEntities?: string[];
+  fallbackReason?: string | null;
+}
+
+export interface LlmMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface LlmRequest {
+  model?: string;
+  system?: string;
+  prompt?: string;
+  messages: LlmMessage[];
+  temperature?: number;
+}
+
+/**
+ * Provider-neutral Cordis `ctx.llm` seam compatible with upstream DeepSeek Harness adapters
+ * (`stream`, `complete`, `chat`, `generate`, `nativeCall`).
+ */
+export interface CordisLlmService {
+  stream?: (req: LlmRequest) => AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>;
+  complete?: (req: LlmRequest) => Promise<unknown>;
+  chat?: (req: LlmRequest) => Promise<unknown>;
+  generate?: (req: LlmRequest) => Promise<unknown>;
+  nativeCall?: (req: LlmRequest) => Promise<unknown>;
+  listModels?: () => Promise<unknown[]>;
 }
 
 export interface CordisToolSpec {
@@ -54,6 +83,7 @@ export interface CordisLogger {
 }
 
 export interface CordisContext {
+  llm?: CordisLlmService;
   registerTool?: (tool: CordisToolSpec) => void;
   tools?: {
     register: (tool: CordisToolSpec) => void;

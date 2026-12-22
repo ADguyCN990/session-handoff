@@ -1,4 +1,4 @@
-# Session Handoff — Sanitized Benchmark & Reproducible Self-Test Suite (`v0.2.2`)
+# Session Handoff — Sanitized Benchmark & Reproducible Self-Test Suite (`v0.2.3`)
 
 > **Privacy Notice**: All metrics, corpora, session IDs, and timelines in this document are **100% synthetic or anonymized**. No real user transcripts, private domains, personal identifiers, or production credentials appear anywhere in this repository.
 
@@ -31,8 +31,8 @@ Representative results measured on synthetic multi-session engineering corpora (
 | **Large (Multi-Gen Corpus, ~920 KB)** | `antigravity` (`~120K` large-window Map + Reduce) | ~14.6 KB | ~1.6% | 5–7 | 140–280 s | 100% |
 | **Large (Multi-Gen Corpus, ~920 KB)** | `external` (concurrent Map + Reasoner) | ~14.9 KB | ~1.6% | 16–22 | 120–240 s | 100% |
 
-> **Why `timeoutSeconds: 600` in `mcp_config.json`?**  
-> On 900 KB+ multi-generation corpora, total distillation latency can exceed a 180-second default MCP tool timeout. `v0.2.2` raises the MCP timeout to `600` seconds and automatically writes `*_stats.json` alongside every `HANDOFF.md` for post-run telemetry inspection.
+> **Zero-Dead-End Routing Telemetry (`v0.2.3`)**:  
+> On 900 KB+ multi-generation corpora, `mcp_config.json` sets `"timeoutSeconds": 600` and automatically writes `*_stats.json` alongside every `HANDOFF.md`. When `agy` CLI is absent under auto routing, `*_stats.json` also records `fallbackReason: "agy_cli_not_found"` (for L2 `external` fallback) or `provider: "host_subagent"` (for L3 pure-GUI `handoff_finalize`), and `dsh` native runs record `provider: "dsh"`.
 
 ---
 

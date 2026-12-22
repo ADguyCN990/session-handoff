@@ -58,7 +58,7 @@ async def test_run_agy_prompt_sends_prompt_via_stdin_never_argv(
         captured_kwargs.update(kwargs)
         return fake_proc
 
-    monkeypatch.setattr("session_handoff.distill.agy_provider.shutil.which", lambda _: "/usr/bin/agy")
+    monkeypatch.setattr("session_handoff.distill.agy_provider.find_agy_cli", lambda: "/usr/bin/agy")
     monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
     monkeypatch.setattr(
         "session_handoff.distill.agy_provider._cleanup_temp_headless_conversation",
@@ -103,7 +103,7 @@ async def test_run_agy_prompt_raises_on_nonzero_exit(monkeypatch: pytest.MonkeyP
     async def fake_exec(*args: Any, **kwargs: Any) -> _FakeProcess:
         return fake_proc
 
-    monkeypatch.setattr("session_handoff.distill.agy_provider.shutil.which", lambda _: "agy.exe")
+    monkeypatch.setattr("session_handoff.distill.agy_provider.find_agy_cli", lambda: "agy.exe")
     monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
 
     with pytest.raises(AgyCliError, match="auth expired"):

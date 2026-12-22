@@ -1,4 +1,4 @@
-# Session Handoff (`v0.2.2`)
+# Session Handoff (`v0.2.3`)
 
 <p align="center">
   <a href="./README.md">English</a> ·
@@ -22,15 +22,11 @@
 
 ---
 
-## `v0.2.2` 주요 업데이트
+## `v0.2.3` 주요 업데이트
 
-1. **명시적 핀 이전 (`--transfer-pin`)**:
-   - 기본적으로 안전 잠금 ③(`pinned`/`starred` 보호)을 엄격히 유지합니다.
-   - `--spawn-next --transfer-pin`을 함께 명시한 경우에만 Python `ConversationClient`(네이티브 UTF-8 JSON)로 새 세션을 먼저 고정(다국어 제목 유지)합니다. 고정 실패 시 fail-closed로 즉시 중단하며 `starred: true` 세션은 절대 해제하거나 삭제하지 않습니다.
-   - **Windows PowerShell 5.1 주의**: PowerShell 5.1에서 CJK 문자열이 포함된 `-Body`를 `Invoke-RestMethod`로 `UpdateConversation`에 직접 전송하지 마세요(기본 인코딩 때문에 제목이 `????`로 깨집니다). 항상 `session-handoff run --transfer-pin`을 사용하세요.
-2. **600초 MCP 타임아웃 (`timeoutSeconds: 600`)**: `mcp_config.json`에 600초 타임아웃을 설정해 900 KB+ 다세대 증류 중 조기 타임아웃을 방지합니다.
-3. **통계 파일 `*_stats.json` 자동 저장**: `handoff_prepare` 및 `lifecycle.py` 실행 시 `*_stats.json`(`elapsedSec`, `apiCalls`, `promptTokens`, `completionTokens`, `provider`, `inputBytes`, `outputBytes`)을 자동 기록합니다.
-4. **모노레포 양단 지원 (`packages/dsh-session-handoff`)**: 순수 TypeScript 기반 DeepSeek Harness (`dsh`) / Cordis 어댑터 패키지를 함께 제공합니다.
+1. **Antigravity 4단계 무중단 라우팅 (`agy` CLI 없이도 동작)**: `find_agy_cli()` 통합 탐색, `agy` 미설치 + 외부 키 존재 시 `external` 자동 폴백, 둘 다 없을 때 `mode: "host_distill_required"` + 순수 코드 도구 `handoff_finalize` (`provider: "host_subagent"`)로 완전 처리.
+2. **`dsh` 네이티브 `ctx.llm` 재사용 + 4모드 자동 라우팅**: `packages/dsh-session-handoff`가 `dsh.bundle: "./cordis.patch.yml"` 규격에 맞춰 `auto | dsh | external | antigravity`를 지원(`dsh` 모드는 Python 없는 순수 TypeScript 실행).
+3. **`v0.2.2` 핵심 강화 유지**: 명시적 핀 이전 `--transfer-pin`, 600초 MCP 타임아웃, `*_stats.json` 자동 저장.
 
 ---
 

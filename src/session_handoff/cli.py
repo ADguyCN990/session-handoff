@@ -11,7 +11,7 @@ from pathlib import Path
 from session_handoff.distill.pipeline import DistillConfig, distill_files
 from session_handoff.lifecycle import LifecycleOptions, run_lifecycle, run_reap_self
 from session_handoff.mcp_server import serve_stdio
-from session_handoff.settings import load_settings, resolve_api_key
+from session_handoff.settings import find_agy_cli, load_settings, resolve_api_key
 
 
 def _add_lifecycle_args(sub: argparse.ArgumentParser) -> None:
@@ -116,9 +116,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "distill":
         settings = load_settings()
-        effective_provider = (
-            args.provider if args.provider in ("antigravity", "external") else settings.provider
-        )
+        fallback_reason: str | None = None
+        if args.provider in ("antigravity", "external"):
+            effective_provider = args.provider
+        else:
+            effective_provider = settings.provider
+            if effective_provider == "antigravity" and not find_agy_cli():
+                resolved_key, _ = resolve_api_key()
+                if resolved_key:
+                    effective_provider = "external"
+                    fallback_reason = "agy_cli_not_found"
         api_key = ""
         if effective_provider == "external":
             resolved_key, _ = resolve_api_key()
@@ -138,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             map_model=args.map_model or settings.map_model,
             reduce_model=args.reduce_model or settings.reduce_model,
             max_bytes=args.max_bytes,
+            fallback_reason=fallback_reason,
         )
         input_paths = [Path(p) for p in args.inputs]
         for p in input_paths:

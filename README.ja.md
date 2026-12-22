@@ -1,4 +1,4 @@
-# Session Handoff (`v0.2.2`)
+# Session Handoff (`v0.2.3`)
 
 <p align="center">
   <a href="./README.md">English</a> ·
@@ -22,15 +22,11 @@
 
 ---
 
-## `v0.2.2` の主な変更点
+## `v0.2.3` の主な変更点
 
-1. **明示的ピン引き継ぎ（`--transfer-pin`）**：
-   - 既定では安全ロック ③（`pinned` / `starred` の保護）を厳守します。
-   - `--spawn-next --transfer-pin` を両方明示指定した場合のみ、Python `ConversationClient`（ネイティブ UTF-8 JSON）で後継セッションを先にピン留め（マルチバイト文字タイトルを保持）。ピン留めに失敗した場合は fail-closed で中断し、旧セッションの解除・削除は一切行いません。`starred: true` は常に絶対保護されます。
-   - **Windows PowerShell 5.1 注意事項**：PowerShell 5.1 で日本語/中国語を含む `-Body` を `Invoke-RestMethod` で `UpdateConversation` へ手書き送信しないでください（既定エンコーディングで `????` に文字化けします）。必ず `session-handoff run --transfer-pin` を使用してください。
-2. **MCP 長時間蒸留タイムアウト（`timeoutSeconds: 600`）**：`mcp_config.json` に 600 秒タイムアウトを設定し、900 KB+ 規模の多世代蒸留での誤タイムアウトを防止。
-3. **統計ファイル `*_stats.json` の自動保存**：`handoff_prepare` と `lifecycle.py` が `HANDOFF.md` と同時に `*_stats.json`（`elapsedSec`, `apiCalls`, `promptTokens`, `completionTokens`, `provider`, `inputBytes`, `outputBytes`）を自動出力。
-4. **Monorepo デュアル対応（`packages/dsh-session-handoff`）**：純 TypeScript の DeepSeek Harness (`dsh`) / Cordis アダプターを同梱。
+1. **Antigravity 4 段階ゼロデッドエンドルーティング（`agy` CLI 未導入でも動作）**：`find_agy_cli()` で標準パスを統一探索。`agy` 不在＋外部キー有りの場合は `external` へ自動フォールバック、両方不在の場合は `mode: "host_distill_required"` + 純コード検証ツール `handoff_finalize`（`provider: "host_subagent"`）で完結。
+2. **`dsh` ネイティブ `ctx.llm` 再利用 + 4 値自動ルーティング**：`packages/dsh-session-handoff` が `dsh.bundle: "./cordis.patch.yml"` に準拠し、`auto | dsh | external | antigravity` に対応（`dsh` モードは Python 不要の純 TypeScript で完結）。
+3. **`v0.2.2` からの継続強化**：明示的ピン引き継ぎ `--transfer-pin`、600 秒 MCP タイムアウト、`*_stats.json` 自動保存。
 
 ---
 

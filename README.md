@@ -1,4 +1,4 @@
-# Session Handoff (`v0.2.2`)
+# Session Handoff (`v0.2.3`)
 
 <p align="center">
   <strong>English</strong> ·
@@ -13,10 +13,13 @@
 <details>
 <summary>🇨🇳 中文速览 / Chinese Quick Overview（点击展开 · 适配插件 Overview 单页视图）</summary>
 
-### 核心能力（v0.2.2）
-- **开箱即用双蒸馏引擎**：
-  - **⚡ Antigravity 原生额度（`provider = "antigravity"`，默认）**：通过官方 `agy` CLI 的 UTF-8 `stdin` 管道执行（规避 Windows 32 KB `argv` 限制），支持 `<= 240,000` 清洗字符单次全局仲裁与大语料 `~120,000` 字符大窗分块，无需配置任何外部 API Key。
-  - **🔑 外部 OpenAI-Compatible / DeepSeek API（`provider = "external"`）**：零宿主额度消耗，34 KB 并发 Map 分块 + 推理模型全局 Later-Wins 冲突仲裁（带平滑回退）。
+### 核心能力（v0.2.3）
+- **Antigravity 端 4 级零死角路由（无 `agy` CLI 也能跑通）**：
+  - **L0/L1**：通过 `find_agy_cli()` 自动探测 `AGY_CLI_PATH`、`PATH` 与 Windows/macOS/Linux 官方默认安装目录，直接复用官方 `agy` CLI 原生额度；
+  - **L2**：无 `agy` 但检测到外部 API Key 时自动平滑降级到 `external`（并在 `stats.json` 记录 `fallbackReason: "agy_cli_not_found"`）；
+  - **L3**：既无 `agy` 又无外部 Key 的纯 GUI 用户，自动完成安全锁 ① 备份 + Stage 1 预处理并返回 `mode: "host_distill_required"`，由宿主模型/子智能体生成草稿后调用纯代码 `handoff_finalize` 校验落盘（`provider: "host_subagent"`）。
+- **dsh 端原生复用 `ctx.llm` + 四值自动路由**：
+  - `packages/dsh-session-handoff` 声明可选注入 `inject = { optional: ["llm", "tools"] }`，支持 `auto | dsh | external | antigravity` 四值路由；默认 `auto` 优先走 `ctx.llm`（0 Python / 0 `uv` 纯 TS 原生蒸馏），其次外部 Key，再其次 `agy` CLI。
 - **可视化 MCP App 设置面板（`/handoff config`）**：通过 `ui://session-handoff/settings.html` 一键切换引擎与模型，API Key 仅通过 `APP_ONLY` 工具写入 `${PLUGIN_DATA}/credentials.json`（`0600`），永不进入对话上下文。
 - **v0.2.2 真机痛点加固**：
   - **显式置顶移交（`--transfer-pin`）**：默认死守安全锁 ③（`pinned`/`starred` 绝不删）；仅在同时显式传入 `--spawn-next --transfer-pin` 时，先通过原生 UTF-8 JSON 给新会话置顶并保留中文标题，失败则 fail-closed 中止，成功后仅解除非 `starred` 的旧置顶会话。
@@ -42,12 +45,15 @@ Long-running engineering conversations degrade over time: stale architecture pro
 
 ---
 
-## What's New in `v0.2.2`
+## What's New in `v0.2.3`
 
-- **Explicit Pin Transfer (`--transfer-pin`)**: Safety Lock ③ still protects `pinned` and `starred` conversations by default. When explicitly combined with `--spawn-next`, the Python `ConversationClient` (native UTF-8 JSON) pins the newly created successor first while preserving CJK/emoji titles; if pinning fails, execution aborts fail-closed without touching any old session. Only non-starred `pinned` old sessions are unpinned right before Lock ② cleanup (`starred` sessions remain strictly untouchable).
-- **600s MCP Timeout (`timeoutSeconds: 600`)**: Configured in `mcp_config.json` to prevent premature 3-minute timeouts during 900 KB+ multi-generation distillations.
-- **Automatic Companion `*_stats.json` Telemetry**: Both `handoff_prepare` (MCP) and `lifecycle.py` automatically persist `*_stats.json` alongside every generated `HANDOFF.md` (`elapsedSec`, `apiCalls`, `promptTokens`, `completionTokens`, `provider`, `inputBytes`, `outputBytes`) for offline auditing even if a UI client disconnects.
-- **Dual-Platform Monorepo (`packages/dsh-session-handoff`)**: Ships a pure TypeScript Cordis / DeepSeek Harness (`dsh`) adapter package alongside the root Antigravity plugin with zero interference.
+- **Antigravity 4-Tier Zero-Dead-End Routing (Works Even Without `agy` CLI)**:
+  - **L0 (`find_agy_cli()`)**: Unified discovery across `AGY_CLI_PATH`, `PATH`, and official Windows/macOS/Linux install paths (eliminates `PATH` false negatives).
+  - **L1/L2 (Smooth Auto Fallback)**: Under `auto`/default routing, if `agy` is missing while an external API key exists, automatically falls back to `external` and records `fallbackReason: "agy_cli_not_found"`.
+  - **L3 (Pure GUI Zero-Config Host Fallback)**: If neither `agy` nor an external key exists, `handoff_prepare` executes Lock ① backups + Stage-1 preprocessing and returns `mode: "host_distill_required"` with `distill_prompt.md`. The host agent or `invoke_subagent` distills the draft and calls pure-code `handoff_finalize` (0 LLM / 0 network) to verify tail provenance, enforce `max_bytes`, and persist `HANDOFF.md` + `*_stats.json` (`provider: "host_subagent"`).
+- **DeepSeek Harness (`dsh`) Native `ctx.llm` + 4-Mode Auto Routing**:
+  - `packages/dsh-session-handoff` aligns `"dsh": { "bundle": "./cordis.patch.yml" }`, declares `inject = { optional: ["llm", "tools"] }`, and upgrades to `auto | dsh | external | antigravity`. Under `dsh`, runs a pure TypeScript pipeline (0 Python / 0 `uv`) via `ctx.llm` (`complete` / `chat` / `generate` / `nativeCall` / `stream`).
+- **Carried Over from `v0.2.2`**: Explicit `--transfer-pin` (fail-closed UTF-8 pin transfer), 600s MCP timeout (`timeoutSeconds: 600`), and automatic companion `*_stats.json` persistence.
 
 ---
 
@@ -60,7 +66,8 @@ Invoke `/handoff config` (or open **Session Handoff** from the side-pane `+` men
 
 ### 2. Slash Command & MCP Tools
 - `handoff_status` — Inspect effective non-secret settings, `agy` CLI readiness, and masked key status.
-- `handoff_prepare` — Fail-closed export + verify + distill ordered `conversation_ids` into `HANDOFF.md` and companion `*_stats.json`.
+- `handoff_prepare` — Fail-closed export + verify + distill ordered `conversation_ids` into `HANDOFF.md` and companion `*_stats.json` (or return `mode: "host_distill_required"` under L3 fallback).
+- `handoff_finalize` — Pure-code (0 LLM / 0 network) Stage-4 provenance check, UTF-8 byte ceiling guard, and `HANDOFF.md` + `*_stats.json` persistence for host/subagent drafts.
 - `handoff_configure` — Update non-secret preferences (`provider`, `agy_model`, `agy_effort`, `base_url`, `map_model`, `reduce_model`, `export_dir`).
 - `handoff_open_settings` — Launch the visual MCP App settings panel.
 

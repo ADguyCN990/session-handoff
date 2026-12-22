@@ -15,6 +15,7 @@ from session_handoff.settings import (
     DEFAULT_PROVIDER,
     DEFAULT_REDUCE_MODEL,
     clear_credentials,
+    find_agy_cli,
     get_status,
     load_settings,
     mask_api_key,
@@ -162,3 +163,32 @@ def test_v02_provider_defaults_and_credentials_vault(
     clear_credentials()
     assert resolve_api_key() == (None, None)
     assert get_status()["vault_key_saved"] is False
+
+
+def test_find_agy_cli_checks_env_path_and_common_install_locations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. AGY_CLI_PATH takes top priority when pointing to an existing file
+    custom_bin = tmp_path / "custom_agy.exe"
+    custom_bin.write_text("stub", encoding="utf-8")
+    monkeypatch.setenv("AGY_CLI_PATH", str(custom_bin))
+    monkeypatch.setattr("session_handoff.settings.shutil.which", lambda _name: None)
+    assert find_agy_cli() == str(custom_bin)
+
+    # 2. Falls back to shutil.which("agy") when AGY_CLI_PATH is unset/invalid
+    monkeypatch.delenv("AGY_CLI_PATH", raising=False)
+    monkeypatch.setattr("session_handoff.settings.shutil.which", lambda _name: "/usr/local/bin/agy")
+    assert find_agy_cli() == "/usr/local/bin/agy"
+
+    # 3. Falls back to well-known official install locations when not on PATH
+    monkeypatch.setattr("session_handoff.settings.shutil.which", lambda _name: None)
+    fake_local = tmp_path / "LocalAppData"
+    win_agy = fake_local / "agy" / "bin" / "agy.exe"
+    win_agy.parent.mkdir(parents=True)
+    win_agy.write_text("stub", encoding="utf-8")
+    monkeypatch.setenv("LOCALAPPDATA", str(fake_local))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "EmptyProfile"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "EmptyHome")
+
+    found = find_agy_cli()
+    assert found == str(win_agy)

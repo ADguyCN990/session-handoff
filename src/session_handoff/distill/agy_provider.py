@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import re
-import shutil
 import tempfile
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from session_handoff.distill.models import AtomicFactIndex, ChunkFactCard, Histo
 from session_handoff.distill.stage2_map import MAP_SYSTEM_PROMPT
 from session_handoff.distill.stage3_reduce import REDUCE_SYSTEM_PROMPT, build_reduce_prompt
 from session_handoff.proc_utils import windows_no_window_kwargs
+from session_handoff.settings import find_agy_cli
 
 AgyRunner = Callable[[str, Any], Awaitable[str | tuple[str, int, int]]]
 
@@ -118,10 +118,11 @@ async def run_agy_prompt(
     protected_conv_ids: Collection[str] = (),
 ) -> AgyPromptResult:
     """Invoke official `agy` headlessly over UTF-8 stdin pipe (`--output-format json`, zero window flash)."""
-    agy_bin = shutil.which("agy")
+    agy_bin = find_agy_cli()
     if not agy_bin:
         raise AgyCliError(
-            "Official `agy` CLI was not found on PATH. Install Antigravity CLI or switch provider to 'external'."
+            "Official `agy` CLI was not found on PATH or standard install paths. "
+            "Install Antigravity CLI, set AGY_CLI_PATH, or switch provider to 'external'."
         )
 
     # Note: In `agy` CLI, piping stdin with `--disable-slash-commands --output-format json`

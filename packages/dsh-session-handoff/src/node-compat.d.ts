@@ -5,8 +5,15 @@
 declare module "node:fs" {
   export function existsSync(path: string): boolean;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  export function mkdtempSync(prefix: string): string;
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
   export function readFileSync(path: string, encoding: "utf-8"): string;
   export function writeFileSync(path: string, data: string, encoding: "utf-8"): void;
+}
+
+declare module "node:os" {
+  export function homedir(): string;
+  export function tmpdir(): string;
 }
 
 declare module "node:path" {
@@ -48,6 +55,11 @@ declare module "node:assert/strict" {
   export function deepEqual(actual: unknown, expected: unknown, message?: string): void;
   export function match(str: string, regex: RegExp, message?: string): void;
 }
+
+declare const process: {
+  env: Record<string, string | undefined>;
+  platform: string;
+};
 
 declare const Buffer: {
   byteLength(input: string, encoding?: "utf8" | "utf-8"): number;

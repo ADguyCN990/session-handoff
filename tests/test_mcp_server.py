@@ -86,6 +86,7 @@ def test_mcp_stdio_subprocess_handshake_and_stdout_purity(tmp_path: Path) -> Non
     tools_by_name = {t["name"]: t for t in responses[1]["result"]["tools"]}
     assert set(tools_by_name.keys()) == {
         "handoff_prepare",
+        "handoff_finalize",
         "handoff_configure",
         "handoff_status",
         "handoff_open_settings",
@@ -375,7 +376,7 @@ async def test_mcp_app_test_provider_external_and_antigravity(
     async def fake_exec(*args, **kwargs):
         return _FakeVerProc()
 
-    monkeypatch.setattr("session_handoff.mcp_server.shutil.which", lambda _: "/usr/bin/agy")
+    monkeypatch.setattr("session_handoff.mcp_server.find_agy_cli", lambda: "/usr/bin/agy")
     monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
     agy_res = await handle_tool_call("handoff_app_test_provider", {"provider": "antigravity"})
     assert agy_res["ok"] is True
@@ -409,3 +410,135 @@ async def test_handoff_configure_maps_default_effort_to_empty_string(
     res = await handle_tool_call("handoff_configure", {"agy_effort": "default"})
     assert res["ok"] is True
     assert res["configured_settings"]["agy_effort"] == ""
+
+
+@pytest.mark.asyncio
+async def test_mcp_handoff_prepare_l2_auto_falls_back_to_external_when_agy_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "plugin_data"
+    export_dir = tmp_path / "exports"
+    brain_dir = tmp_path / "brain"
+    conv_id = "conv-l2-fallback"
+    _seed_jsonl(brain_dir, conv_id)
+
+    monkeypatch.setenv("PLUGIN_DATA", str(data_dir))
+    monkeypatch.setenv("HANDOFF_API_KEY", "sk-fallback-test-key")
+    monkeypatch.setattr("session_handoff.mcp_server.find_agy_cli", lambda: None)
+
+    async def fake_map(chunk, _cfg):
+        return ChunkFactCard(
+            session_index=chunk.session_index,
+            chunk_index=chunk.chunk_index,
+            timeline_label=chunk.timeline_label,
+        ), 30, 15
+
+    async def fake_reduce(_prompt, _model, _cfg):
+        return (
+            "# Session Handoff\n\n"
+            "- Port `127.0.0.1:18840`\n"
+            "- Fix `src/app/main.py#L42`\n",
+            80,
+            30,
+        )
+
+    res = await handle_tool_call(
+        "handoff_prepare",
+        {"conversation_ids": [conv_id], "export_dir": str(export_dir)},
+        conversations_dir=tmp_path / "convs",
+        brain_dir=brain_dir,
+        map_runner=fake_map,
+        reduce_runner=fake_reduce,
+    )
+    assert res["ok"] is True
+    assert res["mode"] == "completed"
+    assert res["provider"] == "external"
+    assert res["fallback_reason"] == "agy_cli_not_found"
+    assert res["stats"]["fallbackReason"] == "agy_cli_not_found"
+
+
+@pytest.mark.asyncio
+async def test_mcp_handoff_prepare_explicit_antigravity_errors_when_agy_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PLUGIN_DATA", str(tmp_path / "plugin_data"))
+    monkeypatch.setenv("HANDOFF_API_KEY", "sk-test-no-fallback")
+    monkeypatch.setattr("session_handoff.mcp_server.find_agy_cli", lambda: None)
+
+    res = await handle_tool_call(
+        "handoff_prepare",
+        {"conversation_ids": ["conv-1"], "provider": "antigravity"},
+        conversations_dir=tmp_path / "convs",
+        brain_dir=tmp_path / "brain",
+    )
+    assert res["ok"] is False
+    assert "agy" in res["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_mcp_handoff_prepare_l3_host_distill_required_and_finalize_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "plugin_data"
+    export_dir = tmp_path / "exports"
+    brain_dir = tmp_path / "brain"
+    conv_id = "conv-l3-host-only"
+    _seed_jsonl(brain_dir, conv_id)
+
+    monkeypatch.setenv("PLUGIN_DATA", str(data_dir))
+    for var in ("HANDOFF_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("session_handoff.mcp_server.find_agy_cli", lambda: None)
+
+    prep = await handle_tool_call(
+        "handoff_prepare",
+        {"conversation_ids": [conv_id], "export_dir": str(export_dir), "max_bytes": 15360},
+        conversations_dir=tmp_path / "convs",
+        brain_dir=brain_dir,
+    )
+    assert prep["ok"] is True
+    assert prep["mode"] == "host_distill_required"
+    assert len(prep["backups"]) == 1
+    bundle_dir = Path(prep["bundle_dir"])
+    prompt_path = Path(prep["distill_prompt_path"])
+    assert bundle_dir.exists()
+    assert (bundle_dir / "bundle.json").exists()
+    assert prompt_path.exists()
+    assert "127.0.0.1:18840" in prompt_path.read_text(encoding="utf-8")
+
+    # 1) handoff_finalize blocks when required tail entities are missing and allow_missing_entities=False
+    bad_fin = await handle_tool_call(
+        "handoff_finalize",
+        {
+            "draft_markdown": "# Session Handoff\nIncomplete draft without entities.",
+            "bundle_dir": str(bundle_dir),
+            "export_dir": str(export_dir),
+            "max_bytes": 15360,
+        },
+    )
+    assert bad_fin["ok"] is False
+    assert len(bad_fin["missing_tail_entities"]) >= 1
+
+    # 2) handoff_finalize succeeds when draft contains required entities and writes HANDOFF.md + *_stats.json
+    good_fin = await handle_tool_call(
+        "handoff_finalize",
+        {
+            "draft_markdown": (
+                "# Session Handoff\n\n"
+                "## 1. Active State\n- Port `127.0.0.1:18840`\n"
+                "## 2. Anchor\n- Fix `src/app/main.py#L42`\n"
+            ),
+            "bundle_dir": str(bundle_dir),
+            "export_dir": str(export_dir),
+            "max_bytes": 15360,
+        },
+    )
+    assert good_fin["ok"] is True
+    assert good_fin["provider"] == "host_subagent"
+    assert Path(good_fin["handoff_path"]).exists()
+    assert Path(good_fin["export_handoff_path"]).exists()
+    stats_file = Path(good_fin["stats_path"])
+    assert stats_file.exists()
+    stats_data = json.loads(stats_file.read_text(encoding="utf-8"))
+    assert stats_data["provider"] == "host_subagent"
+    assert stats_data["outputBytes"] <= 15360

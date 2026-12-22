@@ -233,9 +233,47 @@ def resolve_api_key() -> tuple[str | None, str | None]:
     return None, None
 
 
+def _is_usable_executable(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    if os.name == "nt":
+        return True
+    return os.access(path, os.X_OK)
+
+
 def find_agy_cli() -> str | None:
-    """Locate official `agy` CLI binary on PATH (cross-platform)."""
-    return shutil.which("agy")
+    """Locate official `agy` CLI binary via AGY_CLI_PATH, PATH, or common install locations."""
+    env_override = os.environ.get("AGY_CLI_PATH", "").strip()
+    if env_override:
+        p = Path(env_override).expanduser()
+        if _is_usable_executable(p):
+            return str(p)
+
+    on_path = shutil.which("agy")
+    if on_path:
+        return on_path
+
+    candidates: list[Path] = []
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "agy" / "bin" / "agy.exe")
+    user_profile = os.environ.get("USERPROFILE", "").strip()
+    if user_profile:
+        candidates.append(Path(user_profile) / ".agy" / "bin" / "agy.exe")
+
+    home = Path.home()
+    candidates.extend(
+        [
+            home / ".agy" / "bin" / "agy.exe",
+            home / ".local" / "bin" / "agy",
+            Path("/opt/homebrew/bin/agy"),
+            Path("/usr/local/bin/agy"),
+        ]
+    )
+    for cand in candidates:
+        if _is_usable_executable(cand):
+            return str(cand)
+    return None
 
 
 def get_status() -> dict[str, Any]:

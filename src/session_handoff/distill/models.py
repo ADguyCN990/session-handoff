@@ -113,3 +113,4 @@ class DistillStats(BaseModel):
     missingTailEntities: list[str] = Field(default_factory=list)
     reduceFallbackUsed: bool = False
     provider: str = "external"
+    fallbackReason: str | None = None

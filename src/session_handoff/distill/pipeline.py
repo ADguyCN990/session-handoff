@@ -51,6 +51,7 @@ class DistillConfig:
     agy_chunk_chars: int = 120_000
     map_concurrency: int = 5
     timeout_sec: float = 180.0
+    fallback_reason: str | None = None
 
 
 def _estimate_cost_cny(
@@ -162,6 +163,7 @@ async def distill_sessions(
             missingTailEntities=missing_after,
             reduceFallbackUsed=False,
             provider="antigravity",
+            fallbackReason=config.fallback_reason,
         )
         return final_md, stats
 
@@ -230,6 +232,7 @@ async def distill_sessions(
         missingTailEntities=missing_after,
         reduceFallbackUsed=fallback_used,
         provider="external",
+        fallbackReason=config.fallback_reason,
     )
     return final_md, stats
 

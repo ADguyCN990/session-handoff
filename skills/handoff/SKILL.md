@@ -25,17 +25,24 @@ or API keys:
 
 ## Step 1: Check Provider Readiness (`handoff_status`)
 
-Call `handoff_status` first:
-- Default mode is **`provider = "antigravity"`** (uses the official `agy` CLI
-  with native quota — zero API key required). If `agy_cli_ready` is `true`,
-  proceed directly to Step 2.
-- If `provider == "external"` and `api_key_ready` is `false`, call
-  `handoff_open_settings({})` so the user can enter their API key privately in
-  the visual panel (or switch back to `antigravity`).
-- For quick non-secret tweaks in chat (switching `provider`, `agy_model`,
-  `base_url`, `export_dir`), you may call `handoff_configure`.
+Call `handoff_status` first (zero-dead-end 4-tier routing):
+- **L0/L1 (`agy_cli_ready == true`)**: Default `provider = "antigravity"` uses
+  the official `agy` CLI (auto-probed via `AGY_CLI_PATH`, `PATH`, and standard
+  install locations) with native quota — zero API key required. Proceed directly
+  to Step 2.
+- **L2 (`agy_cli_ready == false`, `api_key_ready == true`)**: Under auto/default
+  routing, `handoff_prepare` automatically falls back to `external` API and
+  records `fallback_reason: "agy_cli_not_found"`. Proceed directly to Step 2.
+- **L3 (`agy_cli_ready == false`, `api_key_ready == false`)**: No `agy` CLI and
+  no external API key are needed! Still proceed directly to Step 2 —
+  `handoff_prepare` will complete Lock ① backups + Stage 1 deterministic
+  preprocessing and return `mode: "host_distill_required"` for zero-config host
+  distillation via `invoke_subagent` (or active session) + `handoff_finalize`.
+- If the user explicitly wants external API configuration, call
+  `handoff_open_settings({})` so they can enter their API key privately in the
+  visual panel. For quick non-secret tweaks in chat, call `handoff_configure`.
 
-## Step 2: Back Up & Distill (`handoff_prepare`)
+## Step 2: Back Up & Distill (`handoff_prepare` -> optional `handoff_finalize`)
 
 Collect the target conversation IDs in **chronological order (oldest first,
 latest/current session last)** so the final session enters the lossless Tail
@@ -48,7 +55,21 @@ Call `handoff_prepare`:
 - `max_bytes`: optional byte ceiling (default `15360`).
 - `provider`: optional `"auto"` | `"antigravity"` | `"external"` override.
 
-Review the returned backup receipts, `HANDOFF.md` path, byte count, and stats.
+Check the returned `mode`:
+- If `mode == "completed"`: review the returned backup receipts, `handoff_path`,
+  `stats_path`, byte count, and stats, then proceed to Step 3 if rotation is
+  requested.
+- If `mode == "host_distill_required"` (pure GUI zero-config L3 fallback):
+  1. Read `distill_prompt_path` using `invoke_subagent` (preferred, to keep the
+     main context clean) or the active host session, and generate a conflict-free
+     `HANDOFF.md` draft obeying the prompt's Later-Wins rules and `max_bytes`.
+  2. Call `handoff_finalize` (pure-code Stage-4 provenance check & UTF-8 byte
+     guard, 0 LLM / 0 network calls) with `draft_markdown`, `bundle_dir`,
+     `export_dir`, and `max_bytes`.
+  3. If `handoff_finalize` reports `missing_tail_entities`, incorporate the
+     missing anchors into the draft and re-call `handoff_finalize` until
+     `ok == true`. It writes `<ts>_HANDOFF.md` and `<ts>_HANDOFF_stats.json`
+     (`provider: "host_subagent"`) ready for Step 3.
 
 ## Step 3: Spawn Successor & Safe Cleanup (`session-handoff run`)
 

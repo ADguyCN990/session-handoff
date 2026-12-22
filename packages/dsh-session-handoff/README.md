@@ -1,4 +1,4 @@
-# `dsh-session-handoff` (`v0.2.2`)
+# `dsh-session-handoff` (`v0.2.3`)
 
 Pure TypeScript **DeepSeek Harness (`dsh`) / Cordis** adapter package for **Session Handoff**.
 
@@ -6,11 +6,13 @@ Lives in the `session-handoff` monorepo under `packages/dsh-session-handoff/` wi
 
 ---
 
-## Features
+## Features (`v0.2.3`)
 
-- **Cordis Plugin Kernel Native**: Exports standard `name`, `version`, `reusable`, and `apply(ctx, config)` entry points plus a ready-to-use [`cordis.patch.yml`](./cordis.patch.yml) layer and `package.json` `dsh.bundle` metadata.
-- **Zero-Dependency Stage-1 Preprocessor (`handoff_preprocess`)**: Deterministically strips `<ADDITIONAL_METADATA>` / `<SYSTEM_MESSAGE>` noise, extracts atomic facts (`file#L`, `host:port`, `ENV=VALUE`), and enforces UTF-8 byte budgets safely across CJK / emoji text.
-- **600s CLI Distillation Bridge (`handoff_distill`)**: Invokes the root `session-handoff distill` Route B pipeline with a 600-second timeout and automatically writes companion `*_stats.json` telemetry files.
+- **Native Cordis `ctx.llm` Reuse (0 Python / 0 `uv`)**: Declares optional dependency injection `inject = { optional: ["llm", "tools"] }` and adapts upstream `ctx.llm` signatures (`complete`, `chat`, `generate`, `nativeCall`, `stream`) to run Stage-1 preprocessing, Later-Wins distillation, Stage-4 tail-entity verification, UTF-8 byte-budget clamping, and companion `*_stats.json` persistence (`provider: "dsh"`) natively in TypeScript.
+- **4-Mode Auto Routing (`auto | dsh | external | antigravity`)**:
+  - `auto` (default): `ctx.llm ("dsh")` -> external API key (`"external"`) -> official `agy` CLI (`"antigravity"`).
+  - If no distillation provider is available, returns clear guidance while keeping `handoff_preprocess` fully usable offline.
+- **Aligned `dsh.bundle` Manifest**: `package.json` points `"dsh": { "bundle": "./cordis.patch.yml" }` directly to the Cordis patch overlay.
 
 ---
 
@@ -24,7 +26,7 @@ Lives in the `session-handoff` monorepo under `packages/dsh-session-handoff/` wi
       name: dsh-session-handoff
       disabled: false
       config:
-        provider: external
+        provider: auto
         maxBytes: 15360
         timeoutSeconds: 600
         autoWriteStats: true
@@ -52,9 +54,9 @@ dsh plugin add ./packages/dsh-session-handoff
 
 | Tool | Description |
 | :--- | :--- |
-| `handoff_status` | Returns active `dsh-session-handoff` version and configuration. |
-| `handoff_preprocess` | Runs pure-TS deterministic Stage-1 noise stripping & atomic fact extraction. |
-| `handoff_distill` | Bridges to `session-handoff distill` with 600s timeout and `*_stats.json` output. |
+| `handoff_status` | Returns active version, `ctx.llm` readiness, external key status, and auto-routed provider. |
+| `handoff_preprocess` | Pure-TS deterministic Stage-1 noise stripping & atomic fact extraction (0 LLM / 0 Python). |
+| `handoff_distill` | Distills sessions via `dsh` (`ctx.llm` pure TS) or `external` / `antigravity` CLI bridge and writes `*_stats.json`. |
 
 ---
 

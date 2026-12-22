@@ -1,4 +1,4 @@
-# Session Handoff (`v0.2.2`)
+# Session Handoff (`v0.2.3`)
 
 <p align="center">
   <a href="./README.md">English</a> ·
@@ -22,15 +22,11 @@
 
 ---
 
-## `v0.2.2` 更新重點
+## `v0.2.3` 更新重點
 
-1. **顯式置頂移交（`--transfer-pin`）**：
-   - 預設維持安全鎖 ③（`pinned` / `starred` 絕對不刪）。
-   - 僅在同時顯式傳入 `--spawn-next --transfer-pin` 時，透過 Python `ConversationClient`（原生 UTF-8 JSON）先置頂新工作階段並完整保留中文標題；若新工作階段置頂失敗立即 fail-closed 中止，且永不解除 `starred: true` 的保護。
-   - **Windows PowerShell 5.1 提醒**：切勿以 `Invoke-RestMethod` 手寫含中文 `-Body` 的 `UpdateConversation` 請求（會將中文標題毀損為 `????`），請統一使用 `session-handoff run --transfer-pin`。
-2. **600 秒長時合壓逾時**：`mcp_config.json` 設定 `"timeoutSeconds": 600`，避免 900 KB+ 多代合壓誤報逾時。
-3. **蒸餾統計 `*_stats.json` 自動落盤**：`handoff_prepare` 與 `lifecycle.py` 自動伴隨寫出 `*_stats.json`（記錄 `elapsedSec`、`apiCalls`、`promptTokens`、`completionTokens`、`provider`、`inputBytes`、`outputBytes`）。
-4. **同倉 Monorepo（`packages/dsh-session-handoff`）**：提供純 TypeScript 的 DeepSeek Harness (`dsh`) / Cordis 轉接套件。
+1. **Antigravity 端 4 級零死角路由（無 `agy` CLI 亦可零設定完成）**：統一 `find_agy_cli()` 探測標準安裝路徑；無 `agy` 且具外部 Key 時自動平滑降級至 `external`；兩者皆無時返回 `mode: "host_distill_required"` 並搭配純程式碼工具 `handoff_finalize`（`provider: "host_subagent"`）完成落盤。
+2. **`dsh` 端原生複用 `ctx.llm` + 四值自動路由**：`packages/dsh-session-handoff` 對齊 `dsh.bundle: "./cordis.patch.yml"`，支援 `auto | dsh | external | antigravity`（`dsh` 模式 0 Python 純 TS 獨立執行）。
+3. **延續 `v0.2.2` 核心加固**：顯式置頂移交 `--transfer-pin`、600 秒 MCP 逾時與伴隨 `*_stats.json` 自動落盤。
 
 ---
 

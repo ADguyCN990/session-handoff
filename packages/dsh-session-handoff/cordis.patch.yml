@@ -7,7 +7,7 @@
       name: dsh-session-handoff
       disabled: false
       config:
-        provider: external
+        provider: auto
         maxBytes: 15360
         timeoutSeconds: 600
         autoWriteStats: true

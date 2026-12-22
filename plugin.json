@@ -1,7 +1,7 @@
 {
   "name": "session-handoff",
   "displayName": "Session Handoff",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Distill long multi-session conversations into a conflict-free HANDOFF.md with one-click switching between zero-config Antigravity native quota and external DeepSeek/OpenAI APIs.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

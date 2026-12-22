@@ -16,7 +16,7 @@ from session_handoff.conversations_client import ConversationClient, Conversatio
 from session_handoff.distill.pipeline import DistillConfig, default_stats_path, distill_files
 from session_handoff.exporter import ExportError, ExportReceipt, export_conversation, verify_backup
 from session_handoff.proc_utils import windows_no_window_kwargs
-from session_handoff.settings import load_settings, resolve_api_key
+from session_handoff.settings import find_agy_cli, load_settings, resolve_api_key
 
 CleanupMode = Literal["delete", "archive", "none"]
 
@@ -309,11 +309,16 @@ def run_lifecycle(
                 dry_run=options.dry_run,
             )
     elif options.output_path is not None or options.spawn_next:
-        effective_provider = (
-            options.provider
-            if options.provider in ("antigravity", "external")
-            else settings.provider
-        )
+        fallback_reason: str | None = None
+        if options.provider in ("antigravity", "external"):
+            effective_provider = options.provider
+        else:
+            effective_provider = settings.provider
+            if effective_provider == "antigravity" and not find_agy_cli():
+                resolved_key, _ = resolve_api_key()
+                if resolved_key:
+                    effective_provider = "external"
+                    fallback_reason = "agy_cli_not_found"
         api_key = ""
         if effective_provider == "external":
             resolved_key, _ = resolve_api_key()
@@ -335,6 +340,7 @@ def run_lifecycle(
             map_model=settings.map_model,
             reduce_model=settings.reduce_model,
             max_bytes=options.max_bytes,
+            fallback_reason=fallback_reason,
         )
         try:
             handoff_text, _stats = asyncio.run(

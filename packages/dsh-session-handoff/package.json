@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-handoff",
-  "version": "0.2.2",
-  "description": "DeepSeek Harness (dsh) / Cordis adapter plugin for Session Handoff: deterministic Stage-1 preprocessing, UTF-8 byte-budget guard, and 600s CLI/MCP distillation bridge with automatic *_stats.json persistence.",
+  "version": "0.2.3",
+  "description": "DeepSeek Harness (dsh) / Cordis adapter plugin for Session Handoff: native ctx.llm pure-TS distillation, deterministic Stage-1 preprocessing, UTF-8 byte-budget guard, and 4-mode auto routing with automatic *_stats.json persistence.",
   "license": "MIT",
   "homepage": "https://github.com/ADguyCN990/session-handoff#readme",
   "repository": {
@@ -38,9 +38,8 @@
     "context-distillation"
   ],
   "dsh": {
-    "bundle": true,
+    "bundle": "./cordis.patch.yml",
     "displayName": "Session Handoff",
-    "patch": "./cordis.patch.yml",
     "entry": "./dist/src/index.js",
     "capabilities": [
       "tools",
