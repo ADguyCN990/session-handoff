@@ -1,4 +1,4 @@
-"""Tests for hooks/auto_update.py and CLI entry points."""
+"""Tests for hooks/auto_update.py and CLI entry points (session-handoff / agy-handoff)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+from session_handoff.cli import build_parser
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 AUTO_UPDATE_SCRIPT = PLUGIN_ROOT / "scripts" / "auto_update.py"
@@ -56,3 +57,46 @@ def test_auto_update_hook_returns_empty_json_and_throttles(tmp_path: Path) -> No
     assert json.loads(proc2.stdout.strip()) == {}
     state_2 = json.loads(state_file.read_text(encoding="utf-8"))
     assert state_2["last_checked_ts"] == state_1["last_checked_ts"]
+
+
+def test_cli_parser_supports_all_contract_subcommands_and_flags() -> None:
+    parser = build_parser()
+
+    ns_distill = parser.parse_args(
+        ["distill", "--inputs", "a.md", "b.md", "--output", "out.md", "--max-bytes", "15360", "--stats-json", "s.json"]
+    )
+    assert ns_distill.command == "distill"
+    assert ns_distill.inputs == ["a.md", "b.md"]
+    assert ns_distill.max_bytes == 15360
+
+    ns_run = parser.parse_args(
+        [
+            "lifecycle",
+            "--conv-ids",
+            "id1,id2",
+            "--retire-self",
+            "--export-dir",
+            "exp",
+            "--prepared-handoff",
+            "HANDOFF.md",
+            "--spawn-next",
+            "--next-title",
+            "Next",
+            "--next-model",
+            "flash",
+            "--cleanup",
+            "delete",
+            "--dry-run",
+            "--ls-address",
+            "127.0.0.1:5387",
+            "--csrf-token",
+            "tok",
+            "--project-id",
+            "proj1",
+        ]
+    )
+    assert ns_run.command in ("run", "lifecycle")
+    assert ns_run.retire_self is True
+    assert ns_run.spawn_next is True
+    assert ns_run.dry_run is True
+    assert ns_run.cleanup == "delete"

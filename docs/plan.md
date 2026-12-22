@@ -14,7 +14,7 @@
 
 ## 全局约束
 
-- 所有产物严格写入 `C:\Users\admin\.gemini\handoff-arena\candidate-b` 并初始化独立 git 仓库。
+- 所有产物严格写入独立插件根目录并初始化独立 git 仓库。
 - 100% 开源跨平台洁癖：源码、测试、文档中严禁出现私人项目名或本机绝对路径；一律使用 `Path.home()`、`os.environ["PLUGIN_ROOT"]`、`os.environ["PLUGIN_DATA"]`。
 - 依赖精确锁定纯上游 `pydantic-ai-slim[openai]`（严禁安装全量 `pydantic-ai`）。
 - DeepSeek 协议兼容铁律：Map 阶段使用 `PromptedOutput`（绝不发送 `json_schema` `response_format`），Reduce 阶段走纯文本/Markdown 输出（无 `json_schema`、无 forced `tool_choice`），支持平滑回退 `map_model`。
