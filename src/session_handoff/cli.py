@@ -36,6 +36,13 @@ def _add_lifecycle_args(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--conversations-dir", default=None, help="Override conversations .db directory")
     sub.add_argument("--brain-dir", default=None, help="Override brain transcripts directory")
     sub.add_argument("--max-bytes", type=int, default=15_360, help="UTF-8 byte ceiling for HANDOFF.md")
+    sub.add_argument(
+        "--provider",
+        choices=("auto", "antigravity", "external"),
+        default="auto",
+        help="Distillation provider (default: auto from settings.json)",
+    )
+    sub.add_argument("--agy-model", default=None, help="Override agy CLI model ID when provider=antigravity")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -57,6 +64,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_distill.add_argument("--base-url", default=None, help="Override API base URL")
     p_distill.add_argument("--map-model", default=None, help="Override Stage 2 Map model")
     p_distill.add_argument("--reduce-model", default=None, help="Override Stage 3 Reduce model")
+    p_distill.add_argument(
+        "--provider",
+        choices=("auto", "antigravity", "external"),
+        default="auto",
+        help="Distillation provider (default: auto from settings.json)",
+    )
+    p_distill.add_argument("--agy-model", default=None, help="Override agy CLI model ID when provider=antigravity")
 
     # 3. run & lifecycle alias
     p_run = subparsers.add_parser("run", help="Back up, distill/reuse, spawn successor, and safely clean up")
@@ -96,16 +110,25 @@ def main(argv: list[str] | None = None) -> int:
         return serve_stdio()
 
     if args.command == "distill":
-        api_key, _ = resolve_api_key()
-        if not api_key:
-            sys.stderr.write(
-                "Error: No API key found in HANDOFF_API_KEY, DEEPSEEK_API_KEY, or OPENAI_API_KEY.\n"
-            )
-            return 2
-
         settings = load_settings()
+        effective_provider = (
+            args.provider if args.provider in ("antigravity", "external") else settings.provider
+        )
+        api_key = ""
+        if effective_provider == "external":
+            resolved_key, _ = resolve_api_key()
+            if not resolved_key:
+                sys.stderr.write(
+                    "Error: No API key found in HANDOFF_API_KEY, DEEPSEEK_API_KEY, OPENAI_API_KEY, or credentials.json.\n"
+                )
+                return 2
+            api_key = resolved_key
+
         cfg = DistillConfig(
             api_key=api_key,
+            provider=effective_provider,
+            agy_model=args.agy_model if args.agy_model is not None else settings.agy_model,
+            agy_effort=settings.agy_effort,
             base_url=args.base_url or settings.base_url,
             map_model=args.map_model or settings.map_model,
             reduce_model=args.reduce_model or settings.reduce_model,
@@ -147,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
             conversations_dir=Path(args.conversations_dir) if args.conversations_dir else None,
             brain_dir=Path(args.brain_dir) if args.brain_dir else None,
             max_bytes=args.max_bytes,
+            provider=args.provider,
+            agy_model=args.agy_model,
         )
         result = run_lifecycle(opts)
         sys.stdout.write(json.dumps(result.to_dict(), ensure_ascii=False, indent=2) + "\n")

@@ -83,8 +83,20 @@ def test_mcp_stdio_subprocess_handshake_and_stdout_purity(tmp_path: Path) -> Non
 
     # 2. tools/list
     assert responses[1]["id"] == 2
-    tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
-    assert tool_names == {"handoff_prepare", "handoff_configure", "handoff_status"}
+    tools_by_name = {t["name"]: t for t in responses[1]["result"]["tools"]}
+    assert set(tools_by_name.keys()) == {
+        "handoff_prepare",
+        "handoff_configure",
+        "handoff_status",
+        "handoff_open_settings",
+        "handoff_app_save_config",
+        "handoff_app_test_provider",
+    }
+    assert tools_by_name["handoff_open_settings"]["_meta"]["ui"]["resourceUri"] == "ui://session-handoff/settings.html"
+    entrypoints = tools_by_name["handoff_open_settings"]["_meta"]["com.google.antigravity/ui"]["entrypoints"]
+    assert {e["type"] for e in entrypoints} == {"aux_pane", "global"}
+    assert tools_by_name["handoff_app_save_config"]["_meta"]["ui"]["visibility"] == ["app"]
+    assert tools_by_name["handoff_app_test_provider"]["_meta"]["ui"]["visibility"] == ["app"]
 
     # 3. handoff_status — must report ready=True and NEVER echo secret
     status_text = responses[2]["result"]["content"][0]["text"]
@@ -183,3 +195,153 @@ async def test_mcp_handoff_prepare_exports_distills_and_writes_handoff(
     assert handoff_file.parent == data_dir / "handoffs"
     assert Path(result["export_handoff_path"]).exists()
     assert result["stats"]["outputBytes"] <= 15360
+
+
+def test_mcp_app_resources_open_settings_and_app_only_save(tmp_path: Path) -> None:
+    """Verify resources/list, resources/read, handoff_open_settings({}), and APP_ONLY save/clear over stdio."""
+    env = os.environ.copy()
+    env["PLUGIN_DATA"] = str(tmp_path / "plugin_data")
+    for var in ("HANDOFF_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
+        env.pop(var, None)
+
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "resources/read",
+            "params": {"uri": "ui://session-handoff/settings.html"},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "handoff_open_settings", "arguments": {}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "handoff_app_save_config",
+                "arguments": {
+                    "provider": "external",
+                    "base_url": "https://api.deepseek.com",
+                    "api_key": "sk-app-only-vault-secret-9999",
+                },
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "handoff_app_save_config",
+                "arguments": {"clear_api_key": True, "provider": "antigravity"},
+            },
+        },
+    ]
+    stdin_bytes = ("\n".join(json.dumps(r) for r in requests) + "\n").encode("utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "session_handoff.cli", "mcp"],
+        input=stdin_bytes,
+        capture_output=True,
+        env=env,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr: {proc.stderr.decode('utf-8', errors='replace')}"
+    resps = [json.loads(ln) for ln in proc.stdout.decode("utf-8").splitlines() if ln.strip()]
+    assert len(resps) == 6
+
+    # 1. initialize declares resources capability
+    assert "resources" in resps[0]["result"]["capabilities"]
+
+    # 2. resources/list exposes ui://session-handoff/settings.html
+    resources = resps[1]["result"]["resources"]
+    assert len(resources) == 1
+    assert resources[0]["uri"] == "ui://session-handoff/settings.html"
+    assert resources[0]["mimeType"] == "text/html;profile=mcp-app"
+
+    # 3. resources/read returns self-contained HTML
+    html_item = resps[2]["result"]["contents"][0]
+    assert html_item["mimeType"] == "text/html;profile=mcp-app"
+    assert "<!DOCTYPE html>" in html_item["text"]
+    assert "handoff_app_save_config" in html_item["text"]
+
+    # 4. handoff_open_settings({}) returns content + structuredContent
+    open_res = resps[3]["result"]
+    assert open_res["structuredContent"]["configured_settings"]["provider"] == "antigravity"
+    assert len(open_res["content"]) >= 1
+
+    # 5. handoff_app_save_config persists credentials.json and NEVER echoes secret
+    save_raw = json.dumps(resps[4])
+    assert "sk-app-only-vault-secret-9999" not in save_raw
+    save_sc = resps[4]["result"]["structuredContent"]
+    assert save_sc["configured_settings"]["provider"] == "external"
+    assert save_sc["api_key_ready"] is True
+    assert save_sc["vault_key_saved"] is True
+    assert save_sc["api_key_masked"] == "sk-••••9999"
+
+    # 6. clear_api_key removes vault key and switches back to antigravity
+    clear_sc = resps[5]["result"]["structuredContent"]
+    assert clear_sc["configured_settings"]["provider"] == "antigravity"
+    assert clear_sc["vault_key_saved"] is False
+    assert clear_sc["api_key_ready"] is False
+    assert not (tmp_path / "plugin_data" / "credentials.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_mcp_app_test_provider_external_and_antigravity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    monkeypatch.setenv("PLUGIN_DATA", str(tmp_path / "plugin_data"))
+
+    class ModelsHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            auth = self.headers.get("Authorization", "")
+            if self.path.endswith("/models") and auth == "Bearer sk-good-key-1234":
+                body = json.dumps({"data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                body = b'{"error":"unauthorized"}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ModelsHandler)
+    host, port = srv.server_address
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        ok_res = await handle_tool_call(
+            "handoff_app_test_provider",
+            {"provider": "external", "base_url": f"http://{host}:{port}", "api_key": "sk-good-key-1234"},
+        )
+        assert ok_res["ok"] is True
+        assert ok_res["model_count"] == 2
+        assert "sk-good-key-1234" not in json.dumps(ok_res)
+
+        bad_res = await handle_tool_call(
+            "handoff_app_test_provider",
+            {"provider": "external", "base_url": f"http://{host}:{port}", "api_key": "sk-bad-secret"},
+        )
+        assert bad_res["ok"] is False
+        assert "sk-bad-secret" not in json.dumps(bad_res)
+    finally:
+        srv.shutdown()
+        srv.server_close()

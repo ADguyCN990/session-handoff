@@ -39,6 +39,8 @@ class LifecycleOptions:
     conversations_dir: Path | None = None
     brain_dir: Path | None = None
     max_bytes: int = 15_360
+    provider: str = "auto"
+    agy_model: str | None = None
 
 
 @dataclass
@@ -289,17 +291,28 @@ def run_lifecycle(
                 dry_run=options.dry_run,
             )
     elif options.output_path is not None or options.spawn_next:
-        api_key, _ = resolve_api_key()
-        if not api_key:
-            return LifecycleResult(
-                ok=False,
-                error="No API key found in HANDOFF_API_KEY / DEEPSEEK_API_KEY / OPENAI_API_KEY.",
-                backup_receipts=receipts,
-                dry_run=options.dry_run,
-            )
+        effective_provider = (
+            options.provider
+            if options.provider in ("antigravity", "external")
+            else settings.provider
+        )
+        api_key = ""
+        if effective_provider == "external":
+            resolved_key, _ = resolve_api_key()
+            if not resolved_key:
+                return LifecycleResult(
+                    ok=False,
+                    error="No API key found in HANDOFF_API_KEY / DEEPSEEK_API_KEY / OPENAI_API_KEY / credentials.json.",
+                    backup_receipts=receipts,
+                    dry_run=options.dry_run,
+                )
+            api_key = resolved_key
         out_path = options.output_path or (export_dir / "HANDOFF.md")
         cfg = DistillConfig(
             api_key=api_key,
+            provider=effective_provider,
+            agy_model=options.agy_model if options.agy_model is not None else settings.agy_model,
+            agy_effort=settings.agy_effort,
             base_url=settings.base_url,
             map_model=settings.map_model,
             reduce_model=settings.reduce_model,

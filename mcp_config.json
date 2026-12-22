@@ -8,17 +8,6 @@
         "${PLUGIN_ROOT}",
         "session-handoff",
         "mcp"
-      ],
-      "env": {
-        "HANDOFF_API_KEY": "${HANDOFF_API_KEY}"
-      },
-      "variables": [
-        {
-          "name": "HANDOFF_API_KEY",
-          "title": "LLM API Key (DeepSeek / OpenAI-Compatible)",
-          "description": "API key used by Session Handoff for Map/Reduce transcript distillation (DeepSeek or any OpenAI-compatible provider).",
-          "link": "https://platform.deepseek.com/api_keys"
-        }
       ]
     }
   }

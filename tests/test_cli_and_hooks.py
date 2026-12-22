@@ -63,11 +63,28 @@ def test_cli_parser_supports_all_contract_subcommands_and_flags() -> None:
     parser = build_parser()
 
     ns_distill = parser.parse_args(
-        ["distill", "--inputs", "a.md", "b.md", "--output", "out.md", "--max-bytes", "15360", "--stats-json", "s.json"]
+        [
+            "distill",
+            "--inputs",
+            "a.md",
+            "b.md",
+            "--output",
+            "out.md",
+            "--max-bytes",
+            "15360",
+            "--stats-json",
+            "s.json",
+            "--provider",
+            "antigravity",
+            "--agy-model",
+            "gemini-4-hydrogen-medium",
+        ]
     )
     assert ns_distill.command == "distill"
     assert ns_distill.inputs == ["a.md", "b.md"]
     assert ns_distill.max_bytes == 15360
+    assert ns_distill.provider == "antigravity"
+    assert ns_distill.agy_model == "gemini-4-hydrogen-medium"
 
     ns_run = parser.parse_args(
         [

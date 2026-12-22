@@ -2,25 +2,38 @@
 name: handoff
 description: >-
   Distill long multi-session conversations into a compact, conflict-free
-  HANDOFF.md (<= 15KB), back up original transcripts fail-closed, and safely
-  rotate to a fresh successor session with 4-layer deletion protection.
+  HANDOFF.md (<= 15KB), back up original transcripts fail-closed, switch
+  between Antigravity native quota and external APIs via the visual settings
+  panel (/handoff config), and safely rotate to a fresh successor session.
 ---
 
 # Session Handoff (`/handoff`)
 
-Use this skill when the user invokes `/handoff` or asks to compress, back up,
-and rotate one or more long conversations into a clean successor session.
+Use this skill when the user invokes `/handoff`, `/handoff config`, or asks to
+compress, back up, and rotate one or more long conversations into a clean
+successor session.
 
-## Step 1: Check Configuration Readiness
+## Fast Path: Visual Settings Panel (`/handoff config`)
 
-Call the `handoff_status` MCP tool first:
-- Confirm `api_key_ready` is `true` and inspect the effective `base_url`,
-  `map_model`, `reduce_model`, and `export_dir`.
-- If `api_key_ready` is `false`, instruct the user to open the **Session Handoff**
-  plugin page in Customizations and fill in `HANDOFF_API_KEY` (never ask them to
-  paste secrets into chat or save keys in `settings.json`).
-- If the user wants to customize provider settings (`base_url`, `map_model`,
-  `reduce_model`, or `export_dir`), call `handoff_configure`.
+If the user invokes `/handoff config` or asks to configure providers, models,
+or API keys:
+- Call `handoff_open_settings({})` immediately to open the interactive
+  **Session Handoff** MCP App settings panel in the side pane.
+- Never ask the user to paste an API key into chat. The settings panel saves
+  keys directly into `${PLUGIN_DATA}/credentials.json` via app-only tools
+  invisible to the model.
+
+## Step 1: Check Provider Readiness (`handoff_status`)
+
+Call `handoff_status` first:
+- Default mode is **`provider = "antigravity"`** (uses the official `agy` CLI
+  with native quota — zero API key required). If `agy_cli_ready` is `true`,
+  proceed directly to Step 2.
+- If `provider == "external"` and `api_key_ready` is `false`, call
+  `handoff_open_settings({})` so the user can enter their API key privately in
+  the visual panel (or switch back to `antigravity`).
+- For quick non-secret tweaks in chat (switching `provider`, `agy_model`,
+  `base_url`, `export_dir`), you may call `handoff_configure`.
 
 ## Step 2: Back Up & Distill (`handoff_prepare`)
 
@@ -33,6 +46,7 @@ Call `handoff_prepare`:
   `$ANTIGRAVITY_CONVERSATION_ID` last when handing off the current session).
 - `export_dir`: optional override directory.
 - `max_bytes`: optional byte ceiling (default `15360`).
+- `provider`: optional `"auto"` | `"antigravity"` | `"external"` override.
 
 Review the returned backup receipts, `HANDOFF.md` path, byte count, and stats.
 

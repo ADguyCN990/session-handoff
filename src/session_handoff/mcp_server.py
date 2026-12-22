@@ -1,40 +1,63 @@
-"""Pure-stdout JSON-RPC 2.0 MCP stdio server for session-handoff."""
+"""Pure-stdout JSON-RPC 2.0 MCP stdio server with official MCP App (ui://) support."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import os
+import shutil
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from session_handoff import __version__
+from session_handoff.distill.agy_provider import AgyRunner
 from session_handoff.distill.pipeline import DistillConfig, distill_files
 from session_handoff.distill.stage2_map import MapRunner
 from session_handoff.distill.stage3_reduce import ReduceRunner
 from session_handoff.distill.stage4_provenance import SupplementRunner
 from session_handoff.exporter import ExportError, export_conversation, verify_backup
 from session_handoff.settings import (
+    clear_credentials,
     get_plugin_data_dir,
     get_status,
     load_settings,
     resolve_api_key,
+    save_credentials,
     save_settings,
 )
 
 # Strictly route all logging to stderr so stdout carries ONLY JSON-RPC frames
 logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
 
+UI_SETTINGS_URI = "ui://session-handoff/settings.html"
+UI_MIME_TYPE = "text/html;profile=mcp-app"
+
+MCP_RESOURCES: list[dict[str, Any]] = [
+    {
+        "uri": UI_SETTINGS_URI,
+        "name": "Session Handoff Settings",
+        "description": (
+            "Visual settings panel for switching between Antigravity native quota (agy CLI) "
+            "and external OpenAI-compatible / DeepSeek APIs."
+        ),
+        "mimeType": UI_MIME_TYPE,
+        "_meta": {"ui": {"prefersBorder": False}},
+    }
+]
+
 MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "handoff_prepare",
         "description": (
             "Export and verify non-empty Markdown backups for the ordered conversation_ids "
-            "(oldest first, latest last), distill them via Route B into a <= max_bytes HANDOFF.md "
-            "(saved under PLUGIN_DATA/handoffs/ and export_dir), and return backup receipts, paths, "
-            "telemetry stats, and handoff summary."
+            "(oldest first, latest last), distill them into a <= max_bytes HANDOFF.md using "
+            "the active provider (Antigravity native quota or external API), and return backup "
+            "receipts, paths, telemetry stats, and handoff summary."
         ),
         "inputSchema": {
             "type": "object",
@@ -55,6 +78,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "minimum": 1024,
                     "description": "Maximum UTF-8 byte budget for HANDOFF.md (default 15360).",
                 },
+                "provider": {
+                    "type": "string",
+                    "enum": ["auto", "antigravity", "external"],
+                    "description": "Optional provider override for this run (defaults to configured provider).",
+                },
             },
             "required": ["conversation_ids"],
         },
@@ -62,17 +90,28 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "handoff_configure",
         "description": (
-            "Persist non-secret Session Handoff preferences (base_url, map_model, reduce_model, "
-            "export_dir) to PLUGIN_DATA/settings.json."
+            "Persist non-secret Session Handoff preferences (provider, agy_model, agy_effort, "
+            "base_url, map_model, reduce_model, export_dir) to PLUGIN_DATA/settings.json."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "provider": {
+                    "type": "string",
+                    "enum": ["antigravity", "external"],
+                    "description": "Distillation engine: 'antigravity' (native agy CLI) or 'external' (OpenAI-compatible API).",
+                },
+                "agy_model": {"type": "string", "description": "Optional agy CLI model ID (empty = CLI default)."},
+                "agy_effort": {
+                    "type": "string",
+                    "enum": ["", "none", "low", "medium", "high", "xhigh", "max"],
+                    "description": "Reasoning effort passed to agy CLI.",
+                },
                 "base_url": {"type": "string", "description": "OpenAI-compatible API base URL."},
-                "map_model": {"type": "string", "description": "Model for Stage 2 concurrent Map."},
+                "map_model": {"type": "string", "description": "Model for Stage 2 external Map."},
                 "reduce_model": {
                     "type": "string",
-                    "description": "Reasoning model for Stage 3 global conflict arbitration Reduce.",
+                    "description": "Reasoning model for Stage 3 external global conflict arbitration Reduce.",
                 },
                 "export_dir": {"type": "string", "description": "Default transcript backup directory."},
             },
@@ -81,15 +120,183 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "handoff_status",
         "description": (
-            "Return current effective non-secret configuration and whether HANDOFF_API_KEY "
-            "(or fallback API key) is ready. Never echoes API key plaintext."
+            "Return current effective non-secret configuration, agy CLI readiness, and masked "
+            "API key status. Never echoes API key plaintext."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {},
         },
     },
+    {
+        "name": "handoff_open_settings",
+        "title": "Session Handoff",
+        "description": (
+            "Open the visual Session Handoff MCP App settings panel to switch between "
+            "Antigravity native quota and external APIs or configure private API credentials."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+        "_meta": {
+            "ui": {"resourceUri": UI_SETTINGS_URI},
+            "com.google.antigravity/ui": {
+                "entrypoints": [
+                    {"type": "aux_pane", "title": "Session Handoff"},
+                    {"type": "global", "title": "Session Handoff"},
+                ]
+            },
+        },
+    },
+    {
+        "name": "handoff_app_save_config",
+        "description": "App-only tool to save settings and private credentials.json vault entries.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string", "enum": ["antigravity", "external"]},
+                "agy_model": {"type": "string"},
+                "agy_effort": {"type": "string"},
+                "base_url": {"type": "string"},
+                "map_model": {"type": "string"},
+                "reduce_model": {"type": "string"},
+                "export_dir": {"type": "string"},
+                "api_key": {"type": "string"},
+                "clear_api_key": {"type": "boolean"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "handoff_app_test_provider",
+        "description": "App-only tool to test connectivity for Antigravity CLI or an external OpenAI-compatible API.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string", "enum": ["antigravity", "external"]},
+                "agy_model": {"type": "string"},
+                "base_url": {"type": "string"},
+                "api_key": {"type": "string"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
 ]
+
+
+def _load_settings_html() -> str:
+    override = os.environ.get("SESSION_HANDOFF_UI_HTML", "").strip()
+    html_path = Path(override) if override else (Path(__file__).resolve().parent / "ui" / "settings.html")
+    return html_path.read_text(encoding="utf-8")
+
+
+async def _test_provider_connectivity(args: dict[str, Any]) -> dict[str, Any]:
+    settings = load_settings()
+    provider = str(args.get("provider") or settings.provider).strip().lower()
+    t0 = time.monotonic()
+
+    if provider == "antigravity":
+        agy_bin = shutil.which("agy")
+        if not agy_bin:
+            return {
+                "ok": False,
+                "provider": "antigravity",
+                "detail": "Official `agy` CLI not found on PATH.",
+                "latency_ms": round((time.monotonic() - t0) * 1000),
+            }
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                agy_bin,
+                "--version",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=8.0)
+            latency_ms = round((time.monotonic() - t0) * 1000)
+            ver = out_b.decode("utf-8", errors="replace").strip() or err_b.decode("utf-8", errors="replace").strip()
+            if proc.returncode == 0:
+                return {
+                    "ok": True,
+                    "provider": "antigravity",
+                    "version": ver,
+                    "detail": f"agy CLI ready ({ver or 'ok'})",
+                    "latency_ms": latency_ms,
+                }
+            return {
+                "ok": False,
+                "provider": "antigravity",
+                "detail": f"agy --version exited {proc.returncode}: {ver[:200]}",
+                "latency_ms": latency_ms,
+            }
+        except asyncio.TimeoutError:
+            return {
+                "ok": False,
+                "provider": "antigravity",
+                "detail": "agy --version timed out after 8s.",
+                "latency_ms": round((time.monotonic() - t0) * 1000),
+            }
+        except OSError as exc:
+            return {
+                "ok": False,
+                "provider": "antigravity",
+                "detail": f"Failed to execute agy: {exc}",
+                "latency_ms": round((time.monotonic() - t0) * 1000),
+            }
+
+    # External OpenAI-compatible provider test
+    base_url = str(args.get("base_url") or settings.base_url).strip().rstrip("/")
+    supplied_key = str(args.get("api_key") or "").strip()
+    if supplied_key:
+        api_key = supplied_key
+    else:
+        api_key, _ = resolve_api_key()
+
+    if not api_key:
+        return {
+            "ok": False,
+            "provider": "external",
+            "detail": "No API key provided or stored in credentials.json / environment.",
+            "latency_ms": round((time.monotonic() - t0) * 1000),
+        }
+
+    url = f"{base_url}/models"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(url, headers={"Authorization": f"Bearer {api_key}"})
+        latency_ms = round((time.monotonic() - t0) * 1000)
+        if resp.status_code == 200:
+            model_count = 0
+            try:
+                body = resp.json()
+                if isinstance(body, dict) and isinstance(body.get("data"), list):
+                    model_count = len(body["data"])
+            except ValueError:
+                pass
+            return {
+                "ok": True,
+                "provider": "external",
+                "status_code": 200,
+                "model_count": model_count,
+                "detail": f"Connected to {base_url} ({model_count} models available)",
+                "latency_ms": latency_ms,
+            }
+        return {
+            "ok": False,
+            "provider": "external",
+            "status_code": resp.status_code,
+            "detail": f"HTTP {resp.status_code} from {url}",
+            "latency_ms": latency_ms,
+        }
+    except httpx.HTTPError as exc:
+        # Sanitize error so key is never echoed
+        safe_err = str(exc).replace(api_key, "***")
+        return {
+            "ok": False,
+            "provider": "external",
+            "detail": f"Connection error: {safe_err}",
+            "latency_ms": round((time.monotonic() - t0) * 1000),
+        }
 
 
 async def handle_tool_call(
@@ -101,6 +308,7 @@ async def handle_tool_call(
     map_runner: MapRunner | None = None,
     reduce_runner: ReduceRunner | None = None,
     supplement_runner: SupplementRunner | None = None,
+    agy_runner: AgyRunner | None = None,
 ) -> dict[str, Any]:
     """Dispatch one MCP tool call and return a JSON-serializable result dict."""
     args = arguments or {}
@@ -108,8 +316,14 @@ async def handle_tool_call(
     if name == "handoff_status":
         return {"ok": True, **get_status()}
 
+    if name == "handoff_open_settings":
+        return {"ok": True, **get_status()}
+
     if name == "handoff_configure":
         updated = save_settings(
+            provider=args.get("provider"),
+            agy_model=args.get("agy_model"),
+            agy_effort=args.get("agy_effort"),
             base_url=args.get("base_url"),
             map_model=args.get("map_model"),
             reduce_model=args.get("reduce_model"),
@@ -119,22 +333,54 @@ async def handle_tool_call(
         status["configured_settings"] = updated.model_dump()
         return {"ok": True, **status}
 
+    if name == "handoff_app_save_config":
+        if args.get("clear_api_key"):
+            clear_credentials()
+        elif isinstance(args.get("api_key"), str) and args["api_key"].strip():
+            save_credentials(args["api_key"].strip())
+
+        save_settings(
+            provider=args.get("provider"),
+            agy_model=args.get("agy_model"),
+            agy_effort=args.get("agy_effort"),
+            base_url=args.get("base_url"),
+            map_model=args.get("map_model"),
+            reduce_model=args.get("reduce_model"),
+            export_dir=args.get("export_dir"),
+        )
+        return {"ok": True, **get_status()}
+
+    if name == "handoff_app_test_provider":
+        return await _test_provider_connectivity(args)
+
     if name == "handoff_prepare":
         conv_ids = args.get("conversation_ids")
         if not isinstance(conv_ids, list) or not [c for c in conv_ids if str(c).strip()]:
             return {"ok": False, "error": "conversation_ids must be a non-empty list of strings."}
 
-        api_key, _ = resolve_api_key()
-        if not api_key:
-            return {
-                "ok": False,
-                "error": (
-                    "HANDOFF_API_KEY is not configured. Open the Session Handoff plugin page "
-                    "in Customizations to enter your API key."
-                ),
-            }
-
         settings = load_settings()
+        req_provider = str(args.get("provider") or "auto").strip().lower()
+        if req_provider in ("antigravity", "external"):
+            effective_provider = req_provider
+        elif map_runner is not None or reduce_runner is not None:
+            # Backward-compatible test hook routing when external runners are injected
+            effective_provider = "external"
+        else:
+            effective_provider = settings.provider
+
+        api_key = ""
+        if effective_provider == "external":
+            resolved_key, _ = resolve_api_key()
+            if not resolved_key:
+                return {
+                    "ok": False,
+                    "error": (
+                        "External provider selected, but no API key is configured. "
+                        "Run /handoff config (handoff_open_settings) to save your key privately."
+                    ),
+                }
+            api_key = resolved_key
+
         export_dir_arg = args.get("export_dir")
         export_dir = (
             Path(str(export_dir_arg)).expanduser()
@@ -174,6 +420,9 @@ async def handle_tool_call(
 
         cfg = DistillConfig(
             api_key=api_key,
+            provider=effective_provider,
+            agy_model=settings.agy_model,
+            agy_effort=settings.agy_effort,
             base_url=settings.base_url,
             map_model=settings.map_model,
             reduce_model=settings.reduce_model,
@@ -186,6 +435,7 @@ async def handle_tool_call(
             map_runner=map_runner,
             reduce_runner=reduce_runner,
             supplement_runner=supplement_runner,
+            agy_runner=agy_runner,
         )
         export_dir.mkdir(parents=True, exist_ok=True)
         export_handoff_path.write_text(handoff_md, encoding="utf-8")
@@ -193,6 +443,7 @@ async def handle_tool_call(
         summary_preview = "\n".join(handoff_md.splitlines()[:20])
         return {
             "ok": True,
+            "provider": effective_provider,
             "handoff_path": str(handoff_path),
             "export_handoff_path": str(export_handoff_path),
             "backups": [
@@ -233,7 +484,7 @@ async def _process_request(req: dict[str, Any]) -> dict[str, Any] | None:
             "id": req_id,
             "result": {
                 "protocolVersion": proto,
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": {
                     "name": "session-handoff",
                     "version": __version__,
@@ -243,6 +494,39 @@ async def _process_request(req: dict[str, Any]) -> dict[str, Any] | None:
 
     if method == "ping":
         return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": MCP_RESOURCES}}
+
+    if method == "resources/read":
+        uri = str(params.get("uri") or "")
+        if uri != UI_SETTINGS_URI:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": f"Unknown resource URI: {uri}"},
+            }
+        try:
+            html_text = _load_settings_html()
+        except OSError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32603, "message": f"Failed to load settings UI: {exc}"},
+            }
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "contents": [
+                    {
+                        "uri": UI_SETTINGS_URI,
+                        "mimeType": UI_MIME_TYPE,
+                        "text": html_text,
+                    }
+                ]
+            },
+        }
 
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS}}
@@ -256,19 +540,22 @@ async def _process_request(req: dict[str, Any]) -> dict[str, Any] | None:
                 tool_args if isinstance(tool_args, dict) else {},
             )
             is_error = not bool(payload.get("ok", True))
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(payload, ensure_ascii=False, indent=2),
-                        }
-                    ],
-                    "isError": is_error,
-                },
+            result_obj: dict[str, Any] = {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(payload, ensure_ascii=False, indent=2),
+                    }
+                ],
+                "isError": is_error,
             }
+            if tool_name in (
+                "handoff_open_settings",
+                "handoff_app_save_config",
+                "handoff_app_test_provider",
+            ):
+                result_obj["structuredContent"] = payload
+            return {"jsonrpc": "2.0", "id": req_id, "result": result_obj}
         except Exception as exc:  # noqa: BLE001
             return {
                 "jsonrpc": "2.0",
