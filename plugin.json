@@ -1,0 +1,12 @@
+{
+  "name": "session-handoff",
+  "displayName": "Session Handoff",
+  "version": "0.1.0",
+  "description": "Distill long multi-session conversations into a compact, conflict-free HANDOFF.md, back up transcripts, and rotate safely to a fresh session.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/handoff Distill this conversation into HANDOFF.md and spawn a clean successor session",
+    "/handoff Check my Session Handoff configuration and API key readiness",
+    "/handoff Back up and distill the last two sessions with dry-run safety checks"
+  ]
+}

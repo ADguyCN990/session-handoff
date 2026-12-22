@@ -1,0 +1,11 @@
+{
+  "session-handoff-auto-update": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python ./scripts/auto_update.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
