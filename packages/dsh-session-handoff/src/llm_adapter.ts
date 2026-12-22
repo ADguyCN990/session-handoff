@@ -1,6 +1,9 @@
 /**
- * Pure TypeScript native `ctx.llm` adapter & zero-Python distillation pipeline for DeepSeek Harness (dsh).
- * Compatible with upstream Cordis `ctx.llm` signatures: `complete`, `chat`, `generate`, `nativeCall`, `stream`.
+ * Pure TypeScript native `ctx.llm` adapter & zero-Python distillation pipeline for DeepSeek Harness (dsh 0.3.0+).
+ *
+ * Primary path: DSH 0.3.0-rc.2+ `ctx.llm.stream({ provider, model, system, messages })` with ContentBlock[] messages
+ * and `text-delta` / `usage` / `finish` chunk handling.
+ * Fallback path: custom adapters exposing `complete`, `chat`, `generate`, or `nativeCall`.
  */
 
 import * as fs from "node:fs";
@@ -9,6 +12,7 @@ import { defaultStatsPath, enforceUtf8ByteBudget, preprocessSessions } from "./p
 import type {
   CordisLlmService,
   DistillStats,
+  DshStreamRequest,
   LlmRequest,
   SessionInput,
 } from "./types.js";
@@ -23,6 +27,7 @@ export interface DshNativeDistillOptions {
   outputPath?: string;
   statsPath?: string;
   maxBytes?: number;
+  llmProvider?: string;
   model?: string;
   autoWriteStats?: boolean;
 }
@@ -36,6 +41,9 @@ export interface DshNativeDistillResult {
   stats: DistillStats;
 }
 
+const DEFAULT_DSH_LLM_PROVIDER = "deepseek-official";
+const DEFAULT_DSH_LLM_MODEL = "deepseek-chat";
+
 const DSH_REDUCE_SYSTEM_PROMPT = [
   "You are an expert software engineering session handoff distiller.",
   "Synthesize the chronologically ordered sessions into a compact, conflict-free HANDOFF.md.",
@@ -48,11 +56,11 @@ export function isLlmServiceUsable(llm: CordisLlmService | undefined): llm is Co
     return false;
   }
   return (
+    typeof llm.stream === "function" ||
     typeof llm.complete === "function" ||
     typeof llm.chat === "function" ||
     typeof llm.generate === "function" ||
-    typeof llm.nativeCall === "function" ||
-    typeof llm.stream === "function"
+    typeof llm.nativeCall === "function"
   );
 }
 
@@ -60,8 +68,16 @@ function extractUsage(obj: Record<string, unknown>): { promptTokens: number; com
   const usage = (obj.usage && typeof obj.usage === "object"
     ? (obj.usage as Record<string, unknown>)
     : obj) as Record<string, unknown>;
-  const p = Number(usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokens ?? 0);
-  const c = Number(usage.completion_tokens ?? usage.output_tokens ?? usage.completionTokens ?? 0);
+  const p = Number(
+    usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokens ?? usage.inputTokens ?? 0,
+  );
+  const c = Number(
+    usage.completion_tokens ??
+      usage.output_tokens ??
+      usage.completionTokens ??
+      usage.outputTokens ??
+      0,
+  );
   return {
     promptTokens: Number.isFinite(p) ? p : 0,
     completionTokens: Number.isFinite(c) ? c : 0,
@@ -123,7 +139,25 @@ function extractDeltaFromChunk(chunk: unknown): {
   }
   const obj = chunk as Record<string, unknown>;
   const usage = extractUsage(obj);
+  const chunkType = typeof obj.type === "string" ? obj.type : "";
 
+  // DSH 0.3.0 StreamChunk: { type: "text-delta", text: "..." } or { type: "text-delta", delta: "..." }
+  if (chunkType === "text-delta" || chunkType === "text_delta" || chunkType === "text") {
+    const piece =
+      typeof obj.text === "string"
+        ? obj.text
+        : typeof obj.delta === "string"
+          ? obj.delta
+          : typeof obj.content === "string"
+            ? obj.content
+            : "";
+    return { delta: piece, ...usage };
+  }
+  if (chunkType === "usage" || chunkType === "finish" || chunkType === "block-start" || chunkType === "block-end") {
+    return { delta: "", ...usage };
+  }
+
+  // Generic / OpenAI-style chunk shapes
   if (typeof obj.delta === "string") {
     return { delta: obj.delta, ...usage };
   }
@@ -145,13 +179,104 @@ function extractDeltaFromChunk(chunk: unknown): {
   return { delta: "", ...usage };
 }
 
+async function resolveProviderAndModel(
+  llm: CordisLlmService,
+  configuredProvider?: string,
+  configuredModel?: string,
+): Promise<{ provider: string; model: string }> {
+  let provider = (configuredProvider || llm.defaultProvider || "").trim();
+  let model = (configuredModel || llm.defaultModel || "").trim();
+
+  if (!provider && typeof llm.listProviders === "function") {
+    try {
+      const providers = await llm.listProviders();
+      if (Array.isArray(providers) && providers.length > 0) {
+        const first = providers[0];
+        if (typeof first === "string" && first.trim()) {
+          provider = first.trim();
+        } else if (first && typeof first === "object") {
+          const id = (first as Record<string, unknown>).id ?? (first as Record<string, unknown>).name;
+          if (typeof id === "string" && id.trim()) {
+            provider = id.trim();
+          }
+        }
+      }
+    } catch {
+      // Ignore discovery errors and fall back to defaults
+    }
+  }
+
+  if (!model && typeof llm.listModels === "function") {
+    try {
+      const models = await llm.listModels(provider || undefined);
+      if (Array.isArray(models) && models.length > 0) {
+        const first = models[0];
+        if (typeof first === "string" && first.trim()) {
+          model = first.trim();
+        } else if (first && typeof first === "object") {
+          const obj = first as Record<string, unknown>;
+          const mid = obj.id ?? obj.model ?? obj.name;
+          if (typeof mid === "string" && mid.trim()) {
+            model = mid.trim();
+          }
+          if (!provider && typeof obj.provider === "string" && obj.provider.trim()) {
+            provider = obj.provider.trim();
+          }
+        }
+      }
+    } catch {
+      // Ignore discovery errors and fall back to defaults
+    }
+  }
+
+  return {
+    provider: provider || DEFAULT_DSH_LLM_PROVIDER,
+    model: model || DEFAULT_DSH_LLM_MODEL,
+  };
+}
+
 export async function invokeDshLlm(
   llm: CordisLlmService,
   systemPrompt: string,
   userPrompt: string,
   model?: string,
+  llmProvider?: string,
 ): Promise<LlmInvocationResult> {
+  // Primary path: DSH 0.3.0-rc.2+ native provider-oriented `ctx.llm.stream({ provider, model, system, messages })`
+  if (typeof llm.stream === "function") {
+    const resolved = await resolveProviderAndModel(llm, llmProvider, model);
+    const streamReq: DshStreamRequest = {
+      provider: resolved.provider,
+      model: resolved.model,
+      system: systemPrompt,
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: userPrompt }],
+        },
+      ],
+      temperature: 0.2,
+    };
+    const iterable = await llm.stream(streamReq);
+    let text = "";
+    let promptTokens = 0;
+    let completionTokens = 0;
+    for await (const chunk of iterable) {
+      const part = extractDeltaFromChunk(chunk);
+      text += part.delta;
+      if (part.promptTokens > 0) {
+        promptTokens = part.promptTokens;
+      }
+      if (part.completionTokens > 0) {
+        completionTokens = part.completionTokens;
+      }
+    }
+    return { text: text.trim(), promptTokens, completionTokens };
+  }
+
+  // Fallback path for custom/legacy non-streaming adapters
   const req: LlmRequest = {
+    provider: llmProvider,
     model,
     system: systemPrompt,
     prompt: userPrompt,
@@ -173,23 +298,6 @@ export async function invokeDshLlm(
   }
   if (typeof llm.nativeCall === "function") {
     return extractTextFromResponse(await llm.nativeCall(req));
-  }
-  if (typeof llm.stream === "function") {
-    const iterable = await llm.stream(req);
-    let text = "";
-    let promptTokens = 0;
-    let completionTokens = 0;
-    for await (const chunk of iterable) {
-      const part = extractDeltaFromChunk(chunk);
-      text += part.delta;
-      if (part.promptTokens > 0) {
-        promptTokens = part.promptTokens;
-      }
-      if (part.completionTokens > 0) {
-        completionTokens = part.completionTokens;
-      }
-    }
-    return { text: text.trim(), promptTokens, completionTokens };
   }
 
   throw new Error("Cordis ctx.llm does not expose a supported invocation method.");
@@ -229,7 +337,13 @@ export async function distillWithDshLlm(
   let promptTokens = 0;
   let completionTokens = 0;
 
-  const first = await invokeDshLlm(llm, DSH_REDUCE_SYSTEM_PROMPT, userPrompt, options.model);
+  const first = await invokeDshLlm(
+    llm,
+    DSH_REDUCE_SYSTEM_PROMPT,
+    userPrompt,
+    options.model,
+    options.llmProvider,
+  );
   apiCalls += 1;
   promptTokens += first.promptTokens;
   completionTokens += first.completionTokens;
@@ -244,7 +358,13 @@ export async function distillWithDshLlm(
       "Return ONLY a concise Markdown appendix bullet list preserving these exact entities based on the tail context:",
       s1.tailPassthroughText,
     ].join("\n");
-    const sup = await invokeDshLlm(llm, DSH_REDUCE_SYSTEM_PROMPT, supplementPrompt, options.model);
+    const sup = await invokeDshLlm(
+      llm,
+      DSH_REDUCE_SYSTEM_PROMPT,
+      supplementPrompt,
+      options.model,
+      options.llmProvider,
+    );
     apiCalls += 1;
     promptTokens += sup.promptTokens;
     completionTokens += sup.completionTokens;

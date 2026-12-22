@@ -1,5 +1,8 @@
 /**
- * DeepSeek Harness (dsh) / Cordis plugin entry point for Session Handoff (v0.2.3).
+ * DeepSeek Harness (dsh 0.3.0+) / Cordis plugin entry point for Session Handoff (v0.2.3).
+ *
+ * Compliant with DSH 0.3.0-rc.2 `assertToolDefinition` (`parameters` + `output: { schema, render }`)
+ * and native `ctx.llm.stream({ provider, model, system, messages })`.
  *
  * Supports 4-value routing (`auto | dsh | external | antigravity`):
  * - `dsh`: Pure TypeScript native distillation via Cordis `ctx.llm` (0 Python / 0 uv required)
@@ -20,11 +23,13 @@ import {
 } from "./llm_adapter.js";
 import { defaultStatsPath, enforceUtf8ByteBudget, preprocessSessions } from "./preprocess.js";
 import type {
+  ContentBlock,
   CordisContext,
   CordisToolSpec,
   HandoffPluginConfig,
   HandoffProvider,
   SessionInput,
+  ToolOutputDefinition,
 } from "./types.js";
 
 export const name = "session-handoff";
@@ -44,6 +49,22 @@ export const DEFAULT_CONFIG: HandoffPluginConfig = {
 export interface ProviderProbeEnv {
   env?: Record<string, string | undefined>;
   agyPath?: string | null;
+}
+
+function createJsonToolOutput(): ToolOutputDefinition {
+  return {
+    schema: {
+      type: "object",
+      additionalProperties: true,
+    },
+    // DSH 0.3.0 contract: render(args, value) -> ContentBlock[]; 2nd param is the tool result!
+    render: (_args: unknown, value: unknown): ContentBlock[] => [
+      {
+        type: "text",
+        text: typeof value === "string" ? value : JSON.stringify(value, null, 2),
+      },
+    ],
+  };
 }
 
 export function hasExternalApiKey(env: Record<string, string | undefined> = process.env): boolean {
@@ -131,10 +152,10 @@ export function resolveEffectiveProvider(
 }
 
 function registerToolOnContext(ctx: CordisContext, spec: CordisToolSpec): void {
-  if (typeof ctx.registerTool === "function") {
-    ctx.registerTool(spec);
-  } else if (ctx.tools && typeof ctx.tools.register === "function") {
+  if (ctx.tools && typeof ctx.tools.register === "function") {
     ctx.tools.register(spec);
+  } else if (typeof ctx.registerTool === "function") {
+    ctx.registerTool(spec);
   }
 }
 
@@ -148,12 +169,18 @@ export function apply(
   };
 
   const log = typeof ctx.logger === "function" ? ctx.logger(name) : null;
+  const jsonOutput = createJsonToolOutput();
 
   registerToolOnContext(ctx, {
     name: "handoff_status",
     description:
       "Return active dsh-session-handoff version, provider auto-routing status, and runtime limits.",
-    inputSchema: { type: "object", properties: {} },
+    parameters: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    output: jsonOutput,
     execute: async () => {
       const resolved = resolveEffectiveProvider(undefined, ctx, config);
       return {
@@ -173,7 +200,7 @@ export function apply(
     name: "handoff_preprocess",
     description:
       "Run deterministic Stage-1 noise stripping, atomic fact extraction, and UTF-8 byte-budget check in pure TypeScript (0 LLM / 0 Python).",
-    inputSchema: {
+    parameters: {
       type: "object",
       properties: {
         sessions: {
@@ -191,6 +218,7 @@ export function apply(
       },
       required: ["sessions"],
     },
+    output: jsonOutput,
     execute: async (args) => {
       const rawSessions = Array.isArray(args.sessions) ? (args.sessions as SessionInput[]) : [];
       const tailBytes =
@@ -207,7 +235,7 @@ export function apply(
     name: "handoff_distill",
     description:
       "Distill ordered Markdown sessions into a <= maxBytes HANDOFF.md using 4-mode routing (dsh native ctx.llm -> external API -> agy CLI) and write companion *_stats.json.",
-    inputSchema: {
+    parameters: {
       type: "object",
       properties: {
         inputs: { type: "array", items: { type: "string" }, minItems: 1 },
@@ -224,9 +252,12 @@ export function apply(
         },
         outputPath: { type: "string" },
         provider: { type: "string", enum: ["auto", "dsh", "external", "antigravity"] },
+        llmProvider: { type: "string" },
+        model: { type: "string" },
         maxBytes: { type: "integer", default: 15360 },
       },
     },
+    output: jsonOutput,
     execute: async (args) => {
       const reqProvider =
         typeof args.provider === "string" ? (args.provider as HandoffProvider) : undefined;
@@ -234,6 +265,12 @@ export function apply(
       const outputPath = typeof args.outputPath === "string" ? args.outputPath : "";
       const inputs = Array.isArray(args.inputs) ? args.inputs.map(String) : [];
       const inlineSessions = Array.isArray(args.sessions) ? (args.sessions as SessionInput[]) : [];
+      const llmProvider =
+        typeof args.llmProvider === "string" && args.llmProvider.trim()
+          ? args.llmProvider.trim()
+          : config.llmProvider;
+      const model =
+        typeof args.model === "string" && args.model.trim() ? args.model.trim() : config.model;
 
       const resolved = resolveEffectiveProvider(reqProvider, ctx, config);
       if (resolved.provider === "none") {
@@ -261,7 +298,8 @@ export function apply(
         const nativeRes = await distillWithDshLlm(sessions, ctx.llm, {
           outputPath: outputPath || undefined,
           maxBytes,
-          model: config.model,
+          llmProvider,
+          model,
           autoWriteStats: config.autoWriteStats,
         });
         return { ...nativeRes, routingReason: resolved.reason };
@@ -305,13 +343,16 @@ export {
   runCliDistillBridge,
 };
 export type {
+  ContentBlock,
   CordisContext,
   CordisLlmService,
   CordisLogger,
   CordisToolSpec,
   DistillStats,
+  DshStreamRequest,
   HandoffPluginConfig,
   HandoffProvider,
   PreprocessResult,
   SessionInput,
+  ToolOutputDefinition,
 } from "./types.js";

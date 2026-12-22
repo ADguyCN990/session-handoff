@@ -14,10 +14,35 @@ import {
   resolveEffectiveProvider,
   version,
   type CordisToolSpec,
+  type DshStreamRequest,
 } from "../src/index.js";
 
-describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
-  it("exports metadata, optional Cordis inject, and aligned dsh.bundle manifest", async () => {
+/**
+ * Mirrors DSH 0.3.0-rc.2 `assertToolDefinition` runtime guard.
+ */
+function assertDshToolDefinition(tool: CordisToolSpec): void {
+  assert.equal(typeof tool.name, "string");
+  assert.ok(tool.name.length > 0);
+  assert.equal(typeof tool.description, "string");
+  assert.ok(tool.parameters && typeof tool.parameters === "object", `${tool.name} missing parameters`);
+  assert.ok(tool.output && typeof tool.output === "object", `${tool.name} missing output`);
+  assert.ok(
+    tool.output.schema && typeof tool.output.schema === "object",
+    `${tool.name} missing output.schema`,
+  );
+  assert.equal(typeof tool.output.render, "function", `${tool.name} missing output.render`);
+  assert.equal(typeof tool.execute, "function", `${tool.name} missing execute`);
+
+  // Verify render(args, value) renders the 2nd param (value), NOT the 1st param (args)
+  const blocks = tool.output.render({ inputOnly: "SHOULD_NOT_APPEAR" }, { ok: true, resultMarker: "RENDERED_VALUE" });
+  assert.ok(Array.isArray(blocks) && blocks.length > 0);
+  assert.equal(blocks[0].type, "text");
+  assert.match(blocks[0].text, /RENDERED_VALUE/);
+  assert.ok(!blocks[0].text.includes("SHOULD_NOT_APPEAR"));
+}
+
+describe("dsh-session-handoff v0.2.3 Cordis plugin (DSH 0.3.0-rc.2 compliant)", () => {
+  it("exports metadata, optional Cordis inject, aligned dsh.bundle, and passes assertToolDefinition", async () => {
     assert.equal(name, "session-handoff");
     assert.equal(version, "0.2.3");
     assert.deepEqual(inject, { optional: ["llm", "tools"] });
@@ -32,8 +57,11 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
 
     const registered: CordisToolSpec[] = [];
     const cfg = apply({
-      registerTool(tool) {
-        registered.push(tool);
+      tools: {
+        register(tool) {
+          assertDshToolDefinition(tool);
+          registered.push(tool);
+        },
       },
     });
     assert.equal(cfg.provider, "auto");
@@ -44,9 +72,12 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
   });
 
   it("routes auto provider in exact priority: ctx.llm (dsh) -> external key -> agy CLI -> none", () => {
-    const fakeLlm = { complete: async () => "ok" };
+    const fakeLlm = {
+      async *stream() {
+        yield { type: "text-delta", text: "ok" };
+      },
+    };
 
-    // 1. ctx.llm present -> dsh
     assert.equal(
       resolveEffectiveProvider("auto", { llm: fakeLlm }, DEFAULT_CONFIG, {
         env: { DEEPSEEK_API_KEY: "sk-test" },
@@ -54,8 +85,6 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
       }).provider,
       "dsh",
     );
-
-    // 2. No ctx.llm, external key present -> external
     assert.equal(
       resolveEffectiveProvider("auto", {}, DEFAULT_CONFIG, {
         env: { DEEPSEEK_API_KEY: "sk-test" },
@@ -63,8 +92,6 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
       }).provider,
       "external",
     );
-
-    // 3. No ctx.llm, no external key, agy present -> antigravity
     assert.equal(
       resolveEffectiveProvider("auto", {}, DEFAULT_CONFIG, {
         env: {},
@@ -72,8 +99,6 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
       }).provider,
       "antigravity",
     );
-
-    // 4. None available -> none (graceful guidance)
     assert.equal(
       resolveEffectiveProvider("auto", {}, DEFAULT_CONFIG, {
         env: {},
@@ -83,26 +108,32 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
     );
   });
 
-  it("distills natively via ctx.llm.complete (0 Python) and writes HANDOFF.md + *_stats.json", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-handoff-complete-"));
+  it("distills natively via DSH 0.3.0 ctx.llm.stream({ provider, model, messages }) and writes *_stats.json", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-handoff-stream-"));
     try {
       const outPath = path.join(tmpDir, "20261222_HANDOFF.md");
       const registered: CordisToolSpec[] = [];
+      let capturedReq: DshStreamRequest | undefined;
+
       apply({
         llm: {
-          async complete() {
-            return {
-              content:
-                "# Session Handoff\n\n" +
-                "- Active engine: `AURORA_ENGINE=sqlite_wal`\n" +
-                "- Endpoint: `127.0.0.1:19840`\n" +
-                "- Unfixed anchor: `src/aurora/checkpoint_writer.py#L88-L109`\n",
-              usage: { prompt_tokens: 320, completion_tokens: 95 },
-            };
+          async listModels() {
+            return [{ id: "deepseek-v4-flash", provider: "deepseek-official" }];
+          },
+          async *stream(req: DshStreamRequest) {
+            capturedReq = req;
+            yield { type: "block-start" };
+            yield { type: "text-delta", text: "# Session Handoff\n\n" };
+            yield { type: "text-delta", text: "- Active engine: `AURORA_ENGINE=sqlite_wal`\n" };
+            yield { type: "text-delta", text: "- Endpoint: `127.0.0.1:19840`\n" };
+            yield { type: "text-delta", text: "- Anchor: `src/aurora/checkpoint_writer.py#L88-L109`\n" };
+            yield { type: "usage", usage: { inputTokens: 320, outputTokens: 95 } };
+            yield { type: "finish", reason: "stop" };
           },
         },
         tools: {
           register(tool) {
+            assertDshToolDefinition(tool);
             registered.push(tool);
           },
         },
@@ -122,6 +153,13 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
         outputPath: outPath,
         maxBytes: 15360,
       });
+
+      assert.ok(capturedReq);
+      assert.equal(capturedReq.provider, "deepseek-official");
+      assert.equal(capturedReq.model, "deepseek-v4-flash");
+      assert.ok(Array.isArray(capturedReq.messages));
+      assert.equal(capturedReq.messages[0].role, "user");
+      assert.equal(capturedReq.messages[0].content[0].type, "text");
 
       assert.equal(res.ok, true);
       assert.equal(res.provider, "dsh");
@@ -145,18 +183,22 @@ describe("dsh-session-handoff v0.2.3 Cordis plugin", () => {
     }
   });
 
-  it("supports Cordis ctx.llm.stream() AsyncIterable signature natively", async () => {
+  it("still supports fallback ctx.llm.complete() adapter when stream() is absent", async () => {
     const registered: CordisToolSpec[] = [];
     apply({
       llm: {
-        async *stream() {
-          yield { delta: "# Session Handoff\n" };
-          yield { delta: "- Port `127.0.0.1:19840` active\n" };
-          yield { delta: "- Fix `src/aurora/checkpoint_writer.py#L88-L109`", usage: { input_tokens: 150, output_tokens: 40 } };
+        async complete() {
+          return {
+            content: "# Session Handoff\n- Port `127.0.0.1:19840`\n- Fix `src/aurora/checkpoint_writer.py#L88-L109`",
+            usage: { prompt_tokens: 150, completion_tokens: 40 },
+          };
         },
       },
-      registerTool(tool) {
-        registered.push(tool);
+      tools: {
+        register(tool) {
+          assertDshToolDefinition(tool);
+          registered.push(tool);
+        },
       },
     });
 
