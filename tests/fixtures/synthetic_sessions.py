@@ -116,3 +116,63 @@ Noted! Summary of latest tail state before handoff:
 
 ---
 """
+
+SESSION_3_MD = f"""---
+conversation_id: "aaaa0003-0000-4000-8000-000000000003"
+created_at: "2026-12-12T10:00:00Z"
+message_count: 4
+title: "Aurora Gen-3 Drain Barrier & Port Migration"
+---
+
+### 👤 User (2026-12-12 10:00:00)
+
+We fixed the shutdown race condition in `src/aurora/worker_pool.py#L214-L238` by adding the `asyncio.Event` drain barrier (commit `c4d5e6f`).
+Also, `127.0.0.1:18840` collided with a local proxy in CI, so let's migrate the metrics endpoint to `127.0.0.1:19840` (`AURORA_METRICS_PORT=19840`) and bump `SQLITE_BUSY_TIMEOUT_MS=8000`.
+
+---
+
+### 🤖 Assistant (2026-12-12 10:12:00)
+
+Updated and verified:
+- Fixed shutdown race in `src/aurora/worker_pool.py#L214-L238` (commit `c4d5e6f`, SIGTERM stress test passing).
+- Overturned metrics port `127.0.0.1:18840` -> **`127.0.0.1:19840`** (`AURORA_METRICS_PORT=19840`).
+- Raised `SQLITE_BUSY_TIMEOUT_MS=8000` while keeping `AURORA_ENGINE=sqlite_wal` and `--strict-wal`.
+
+---
+
+### 👤 User (2026-12-12 10:40:00)
+
+Before handing off to Gen-4, note one remaining unfixed issue: `src/aurora/checkpoint_writer.py#L88-L109` still drops partial WAL frames when disk quota hits 95%. Do NOT patch it yet — carry it into HANDOFF.md.
+
+---
+
+### 🤖 Assistant (2026-12-12 10:45:00)
+
+Recorded for Gen-4 handoff:
+- Active engine: SQLite WAL (`AURORA_ENGINE=sqlite_wal`, `SQLITE_BUSY_TIMEOUT_MS=8000`, `--strict-wal`)
+- Active metrics endpoint: `127.0.0.1:19840` (`AURORA_METRICS_PORT=19840`)
+- Latest verified commit: `c4d5e6f` on `feat/sqlite-wal-engine`
+- Unfixed Bug: partial WAL frame drop at 95% disk quota in `src/aurora/checkpoint_writer.py#L88-L109`
+- Preserved rejected-candidate constraints: `VENDORX_MAX_RPM=120`, `VENDORX_MAX_PAYLOAD_KB=512`
+
+---
+"""
+
+MULTI_GEN_CONFLICT_SESSIONS: list[tuple[str, str]] = [
+    ("gen1_storage_selection.md", SESSION_1_MD),
+    ("gen2_concurrency_pivot.md", SESSION_2_MD),
+    ("gen3_drain_and_port_migration.md", SESSION_3_MD),
+]
+
+CONFLICT_REVERSAL_EXPECTATIONS: dict[str, object] = {
+    "active_engine": "sqlite_wal",
+    "superseded_engines": ["PostgreSQL", "DuckDB"],
+    "active_port": "127.0.0.1:19840",
+    "superseded_port": "127.0.0.1:18840",
+    "active_timeout": "SQLITE_BUSY_TIMEOUT_MS=8000",
+    "superseded_timeout": "SQLITE_BUSY_TIMEOUT_MS=5000",
+    "deleted_legacy_file": "src/aurora/legacy_pg_adapter.py",
+    "latest_unfixed_anchor": "src/aurora/checkpoint_writer.py#L88-L109",
+    "latest_verified_commit": "c4d5e6f",
+    "preserved_rejected_limits": ["VENDORX_MAX_RPM=120", "VENDORX_MAX_PAYLOAD_KB=512"],
+}

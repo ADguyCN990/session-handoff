@@ -97,6 +97,7 @@ def test_cli_parser_supports_all_contract_subcommands_and_flags() -> None:
             "--prepared-handoff",
             "HANDOFF.md",
             "--spawn-next",
+            "--transfer-pin",
             "--next-title",
             "Next",
             "--next-model",
@@ -115,5 +116,19 @@ def test_cli_parser_supports_all_contract_subcommands_and_flags() -> None:
     assert ns_run.command in ("run", "lifecycle")
     assert ns_run.retire_self is True
     assert ns_run.spawn_next is True
+    assert ns_run.transfer_pin is True
     assert ns_run.dry_run is True
     assert ns_run.cleanup == "delete"
+
+
+def test_mcp_config_declares_600s_timeout_and_version_is_0_2_2() -> None:
+    from session_handoff import __version__
+
+    mcp_cfg = json.loads((PLUGIN_ROOT / "mcp_config.json").read_text(encoding="utf-8"))
+    assert mcp_cfg["mcpServers"]["handoff"]["timeoutSeconds"] == 600
+
+    plugin_manifest = json.loads((PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))
+    assert plugin_manifest["version"] == "0.2.2"
+    assert __version__ == "0.2.2"
+    pyproject_text = (PLUGIN_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'version = "0.2.2"' in pyproject_text

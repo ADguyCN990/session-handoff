@@ -72,7 +72,23 @@ uv run --project "$PLUGIN_ROOT" session-handoff run \
    `RUN_STATE_IDLE` are never deleted. When retiring the active conversation,
    pass `--retire-self` together with `--spawn-next` so a detached background
    reaper (`reap-self`) waits for `RUN_STATE_IDLE` after your turn finishes.
-3. **Pinned / Starred Protection**: Conversations with `pinned: true` or
-   `starred: true` are never deleted or archived.
+3. **Pinned / Starred Protection & Explicit `--transfer-pin`**:
+   - By default, conversations with `pinned: true` or `starred: true` are never
+     deleted or archived (`skipped_protected`).
+   - Only when the user explicitly requests transferring the pin to the new
+     successor, pass `--transfer-pin` **together with `--spawn-next`**:
+     - The Python `ConversationClient` (native UTF-8 JSON) pins the newly
+       created successor first (preserving its UTF-8 title).
+     - If pinning the successor fails, execution aborts fail-closed without
+       unpinning or deleting any old conversation.
+     - Only non-starred `pinned` old conversations are unpinned right before
+       passing Lock ② (`RUN_STATE_IDLE` / `reap-self`); `starred: true`
+       conversations remain strictly protected.
+   - **Windows PowerShell 5.1 Warning**: NEVER manually invoke
+     `Invoke-RestMethod` with a Chinese/UTF-8 `-Body` against
+     `UpdateConversation` in Windows PowerShell 5.1 (its default ANSI/ASCII
+     body encoding corrupts CJK titles into `????`). Always use
+     `session-handoff run --transfer-pin` (Python `ConversationClient` with
+     native UTF-8 JSON).
 4. **Spawn-Before-Delete & `--dry-run`**: Use `--dry-run` first when previewing
    cleanup. Always pass `--project-id "$ANTIGRAVITY_PROJECT_ID"` when available.

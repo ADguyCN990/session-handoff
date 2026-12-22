@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from session_handoff.conversations_client import ConversationClient, ConversationServiceError
-from session_handoff.distill.pipeline import DistillConfig, distill_files
+from session_handoff.distill.pipeline import DistillConfig, default_stats_path, distill_files
 from session_handoff.exporter import ExportError, ExportReceipt, export_conversation, verify_backup
 from session_handoff.proc_utils import windows_no_window_kwargs
 from session_handoff.settings import load_settings, resolve_api_key
@@ -30,6 +30,7 @@ class LifecycleOptions:
     output_path: Path | None = None
     prepared_handoff: Path | None = None
     spawn_next: bool = False
+    transfer_pin: bool = False
     next_title: str | None = None
     next_model: str | None = None
     cleanup: CleanupMode = "none"
@@ -51,6 +52,8 @@ class LifecycleResult:
     handoff_path: Path | None = None
     backup_receipts: list[ExportReceipt] = field(default_factory=list)
     new_conversation_id: str | None = None
+    pin_transferred_to: str | None = None
+    unpinned: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
     archived: list[str] = field(default_factory=list)
     deferred_self_reap: list[str] = field(default_factory=list)
@@ -74,6 +77,8 @@ class LifecycleResult:
                 for r in self.backup_receipts
             ],
             "new_conversation_id": self.new_conversation_id,
+            "pin_transferred_to": self.pin_transferred_to,
+            "unpinned": self.unpinned,
             "deleted": self.deleted,
             "archived": self.archived,
             "deferred_self_reap": self.deferred_self_reap,
@@ -83,11 +88,22 @@ class LifecycleResult:
         }
 
 
-def _is_protected(conv_obj: dict[str, Any]) -> bool:
+def _is_pinned(conv_obj: dict[str, Any]) -> bool:
     ann = conv_obj.get("annotations")
     if not isinstance(ann, dict):
         return False
-    return bool(ann.get("pinned")) or bool(ann.get("starred"))
+    return bool(ann.get("pinned"))
+
+
+def _is_starred(conv_obj: dict[str, Any]) -> bool:
+    ann = conv_obj.get("annotations")
+    if not isinstance(ann, dict):
+        return False
+    return bool(ann.get("starred"))
+
+
+def _is_protected(conv_obj: dict[str, Any]) -> bool:
+    return _is_pinned(conv_obj) or _is_starred(conv_obj)
 
 
 def _run_state(conv_obj: dict[str, Any]) -> str:
@@ -229,6 +245,14 @@ def run_lifecycle(
             dry_run=options.dry_run,
         )
 
+    # Lock ③ pre-check: --transfer-pin MUST pair with --spawn-next
+    if options.transfer_pin and not options.spawn_next:
+        return LifecycleResult(
+            ok=False,
+            error="Safety Lock ③: --transfer-pin requires --spawn-next.",
+            dry_run=options.dry_run,
+        )
+
     # Lock ④ pre-check: --retire-self with --cleanup delete MUST pair with --spawn-next
     if options.retire_self and options.cleanup == "delete" and not options.spawn_next:
         return LifecycleResult(
@@ -318,6 +342,7 @@ def run_lifecycle(
                     [r.filepath for r in receipts],
                     output_path=out_path,
                     config=cfg,
+                    stats_path=default_stats_path(out_path),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -365,6 +390,7 @@ def run_lifecycle(
                 )
 
     # Lock ④: --dry-run makes 0 Create / Update / Delete calls
+    can_transfer_pin = bool(options.transfer_pin and options.spawn_next)
     if options.dry_run:
         res = LifecycleResult(
             ok=True,
@@ -373,7 +399,7 @@ def run_lifecycle(
             dry_run=True,
         )
         for cid, conv in conv_states.items():
-            if _is_protected(conv):
+            if _is_starred(conv) or (_is_pinned(conv) and not can_transfer_pin):
                 res.skipped_protected.append(cid)
             elif bool(self_id) and cid == self_id and not options.retire_self:
                 res.skipped_running.append(cid)
@@ -383,6 +409,7 @@ def run_lifecycle(
 
     # Lock ④: Spawn successor BEFORE any deletion/archiving
     new_conv_id: str | None = None
+    pin_transferred_to: str | None = None
     if options.spawn_next:
         try:
             created = client.create_conversation(
@@ -403,11 +430,34 @@ def run_lifecycle(
                 dry_run=False,
             )
 
+        if can_transfer_pin:
+            pin_annotations: dict[str, Any] = {"pinned": True}
+            created_ann = created.get("annotations") if isinstance(created.get("annotations"), dict) else {}
+            preserved_title = options.next_title or str(created_ann.get("title") or "").strip()
+            if preserved_title:
+                pin_annotations["title"] = preserved_title
+            try:
+                client.update_conversation(new_conv_id, annotations=pin_annotations)
+                pin_transferred_to = new_conv_id
+            except ConversationServiceError as exc:
+                return LifecycleResult(
+                    ok=False,
+                    error=(
+                        f"Safety Lock ③: Failed to pin successor '{new_conv_id}' during --transfer-pin; "
+                        f"aborting fail-closed with 0 unpins and 0 deletions: {exc}"
+                    ),
+                    handoff_path=handoff_path,
+                    backup_receipts=receipts,
+                    new_conversation_id=new_conv_id,
+                    dry_run=False,
+                )
+
     res = LifecycleResult(
         ok=True,
         handoff_path=handoff_path,
         backup_receipts=receipts,
         new_conversation_id=new_conv_id,
+        pin_transferred_to=pin_transferred_to,
         dry_run=False,
     )
 
@@ -419,8 +469,14 @@ def run_lifecycle(
     for cid in target_ids:
         conv = conv_states[cid]
 
-        # Lock ③: Absolute protection for pinned / starred
-        if _is_protected(conv):
+        # Lock ③: Starred conversations are NEVER unpinned, deleted, or archived.
+        # Pinned (non-starred) conversations are protected unless --transfer-pin + --spawn-next succeeded.
+        if _is_starred(conv):
+            res.skipped_protected.append(cid)
+            continue
+
+        was_pinned = _is_pinned(conv)
+        if was_pinned and not can_transfer_pin:
             res.skipped_protected.append(cid)
             continue
 
@@ -431,6 +487,13 @@ def run_lifecycle(
             if not options.retire_self:
                 res.skipped_running.append(cid)
                 continue
+            if was_pinned:
+                try:
+                    client.update_conversation(cid, annotations={"pinned": False})
+                    res.unpinned.append(cid)
+                except ConversationServiceError:
+                    res.skipped_protected.append(cid)
+                    continue
             # Lock ②b: NEVER synchronously delete self while RUNNING; detach reap-self
             reaper(
                 cid,
@@ -445,6 +508,14 @@ def run_lifecycle(
         if state != "RUN_STATE_IDLE":
             res.skipped_running.append(cid)
             continue
+
+        if was_pinned:
+            try:
+                client.update_conversation(cid, annotations={"pinned": False})
+                res.unpinned.append(cid)
+            except ConversationServiceError:
+                res.skipped_protected.append(cid)
+                continue
 
         if options.cleanup == "delete":
             client.delete_conversation(cid)

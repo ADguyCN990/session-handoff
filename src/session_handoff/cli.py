@@ -21,6 +21,11 @@ def _add_lifecycle_args(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--output", default=None, help="Output HANDOFF.md path when distilling inline")
     sub.add_argument("--prepared-handoff", default=None, help="Path to an existing prepared HANDOFF.md")
     sub.add_argument("--spawn-next", action="store_true", help="Create a successor conversation with HANDOFF.md")
+    sub.add_argument(
+        "--transfer-pin",
+        action="store_true",
+        help="Explicitly pin successor (requires --spawn-next) and unpin non-starred pinned old sessions before cleanup",
+    )
     sub.add_argument("--next-title", default=None, help="Title for the successor conversation")
     sub.add_argument("--next-model", default=None, help="Model for the successor conversation")
     sub.add_argument(
@@ -160,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
             output_path=Path(args.output) if args.output else None,
             prepared_handoff=Path(args.prepared_handoff) if args.prepared_handoff else None,
             spawn_next=bool(args.spawn_next),
+            transfer_pin=bool(args.transfer_pin),
             next_title=args.next_title,
             next_model=args.next_model,
             cleanup=args.cleanup,

@@ -196,6 +196,17 @@ async def test_mcp_handoff_prepare_exports_distills_and_writes_handoff(
     assert Path(result["export_handoff_path"]).exists()
     assert result["stats"]["outputBytes"] <= 15360
 
+    # Companion *_stats.json must be written automatically in both handoffs_dir and export_dir
+    stats_file = Path(result["stats_path"])
+    export_stats_file = Path(result["export_stats_path"])
+    assert stats_file.exists()
+    assert stats_file.name.endswith("_stats.json")
+    assert export_stats_file.exists()
+    assert export_stats_file.name.endswith("_stats.json")
+    stats_payload = json.loads(stats_file.read_text(encoding="utf-8"))
+    for key in ("elapsedSec", "apiCalls", "promptTokens", "completionTokens", "provider", "inputBytes", "outputBytes"):
+        assert key in stats_payload
+
 
 def test_mcp_app_resources_open_settings_and_app_only_save(tmp_path: Path) -> None:
     """Verify resources/list, resources/read, handoff_open_settings({}), and APP_ONLY save/clear over stdio."""

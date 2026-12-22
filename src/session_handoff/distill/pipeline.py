@@ -234,6 +234,11 @@ async def distill_sessions(
     return final_md, stats
 
 
+def default_stats_path(output_path: Path) -> Path:
+    """Derive companion *_stats.json path for a HANDOFF.md output file."""
+    return output_path.with_name(f"{output_path.stem}_stats.json")
+
+
 async def distill_files(
     input_paths: Sequence[Path],
     *,

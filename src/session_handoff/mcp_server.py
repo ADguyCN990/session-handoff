@@ -16,7 +16,7 @@ import httpx
 
 from session_handoff import __version__
 from session_handoff.distill.agy_provider import AgyRunner
-from session_handoff.distill.pipeline import DistillConfig, distill_files
+from session_handoff.distill.pipeline import DistillConfig, default_stats_path, distill_files
 from session_handoff.distill.stage2_map import MapRunner
 from session_handoff.distill.stage3_reduce import ReduceRunner
 from session_handoff.distill.stage4_provenance import SupplementRunner
@@ -429,7 +429,9 @@ async def handle_tool_call(
         handoffs_dir = get_plugin_data_dir() / "handoffs"
         handoffs_dir.mkdir(parents=True, exist_ok=True)
         handoff_path = handoffs_dir / f"{ts_slug}_HANDOFF.md"
+        stats_path = default_stats_path(handoff_path)
         export_handoff_path = export_dir / f"{ts_slug}_HANDOFF.md"
+        export_stats_path = default_stats_path(export_handoff_path)
 
         cfg = DistillConfig(
             api_key=api_key,
@@ -445,6 +447,7 @@ async def handle_tool_call(
             [r.filepath for r in receipts],
             output_path=handoff_path,
             config=cfg,
+            stats_path=stats_path,
             map_runner=map_runner,
             reduce_runner=reduce_runner,
             supplement_runner=supplement_runner,
@@ -452,13 +455,16 @@ async def handle_tool_call(
         )
         export_dir.mkdir(parents=True, exist_ok=True)
         export_handoff_path.write_text(handoff_md, encoding="utf-8")
+        export_stats_path.write_text(stats.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
         summary_preview = "\n".join(handoff_md.splitlines()[:20])
         return {
             "ok": True,
             "provider": effective_provider,
             "handoff_path": str(handoff_path),
+            "stats_path": str(stats_path),
             "export_handoff_path": str(export_handoff_path),
+            "export_stats_path": str(export_stats_path),
             "backups": [
                 {
                     "conv_id": r.conv_id,

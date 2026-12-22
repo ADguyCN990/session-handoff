@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -39,7 +40,7 @@ class ConversationClient:
 
     def _headers(self) -> dict[str, str]:
         headers = {
-            "Content-Type": "application/json",
+            "Content-Type": "application/json; charset=utf-8",
             "Connect-Protocol-Version": "1",
         }
         if self.csrf_token:
@@ -48,9 +49,10 @@ class ConversationClient:
 
     def _post(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self.base_url}/product.v1.ConversationService/{method}"
+        body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                resp = client.post(url, headers=self._headers(), json=payload)
+                resp = client.post(url, headers=self._headers(), content=body_bytes)
         except httpx.HTTPError as exc:
             raise ConversationServiceError(method, 0, str(exc)) from exc
 
