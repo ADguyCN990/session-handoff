@@ -3,6 +3,12 @@
   "version": "0.2.2",
   "description": "DeepSeek Harness (dsh) / Cordis adapter plugin for Session Handoff: deterministic Stage-1 preprocessing, UTF-8 byte-budget guard, and 600s CLI/MCP distillation bridge with automatic *_stats.json persistence.",
   "license": "MIT",
+  "homepage": "https://github.com/ADguyCN990/session-handoff#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ADguyCN990/session-handoff.git",
+    "directory": "packages/dsh-session-handoff"
+  },
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",

@@ -39,9 +39,11 @@ SYNTHETIC_KEY_MARKERS = (
     "bad-secret",
 )
 
-# Constructed dynamically so this audit module never embeds literal private identifiers
+# Constructed dynamically so this audit module never embeds literal private identifiers.
+# Public GitHub repository owner handle (ADguyCN990) is allowed; private domains and personal names are forbidden.
 _FORBIDDEN_PRIVATE_TOKENS = (
-    "ad" + "guy",
+    "ad" + "guy.top",
+    "news.ad" + "guy",
     "jin" + "jing",
     "\u91d1\u6656",
     "\u91d1\u9cb8",

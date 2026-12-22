@@ -41,6 +41,8 @@ dsh --patch packages/dsh-session-handoff/cordis.patch.yml
 ### Option B: Bundle Registration
 
 ```bash
+dsh plugin add github:ADguyCN990/session-handoff#packages/dsh-session-handoff
+# or locally:
 dsh plugin add ./packages/dsh-session-handoff
 ```
 

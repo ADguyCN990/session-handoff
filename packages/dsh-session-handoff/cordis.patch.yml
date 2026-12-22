@@ -1,5 +1,5 @@
 # Cordis patch layer for DeepSeek Harness (dsh)
-# Mount with: dsh plugin add github:<owner>/session-handoff#packages/dsh-session-handoff
+# Mount with: dsh plugin add github:ADguyCN990/session-handoff#packages/dsh-session-handoff
 # Or apply via: dsh --patch packages/dsh-session-handoff/cordis.patch.yml
 
 - insert:
