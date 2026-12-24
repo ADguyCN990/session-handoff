@@ -9,6 +9,10 @@ __pycache__/
 dist/
 build/
 node_modules/
+# ...except the published dsh adapter, which ships prebuilt output so dsh can
+# install it straight from the GitHub source without a local toolchain.
+!packages/dsh-session-handoff/dist/
+!packages/dsh-session-handoff/dist/**
 
 # Internal design specs & implementation plans (local only; keep docs/BENCHMARK.md public)
 docs/spec*.md
