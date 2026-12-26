@@ -170,3 +170,76 @@ def test_verify_backup_rejects_empty_and_turnless_files(tmp_path: Path) -> None:
 
     missing_file = tmp_path / "does_not_exist.md"
     assert verify_backup(missing_file).valid is False
+
+
+def test_export_is_idempotent_for_same_conv_id_and_preserves_distinct_collisions(tmp_path: Path) -> None:
+    conv_id = "conv-dedupe-alpha"
+    other_same_prefix = "conv-dedupe-beta"
+    conv_dir = tmp_path / "conversations"
+    brain_dir = tmp_path / "brain"
+    export_dir = tmp_path / "exports"
+
+    _create_sqlite_conv(
+        conv_dir / f"{conv_id}.db",
+        [
+            (1, 14, _make_user_step_payload("Shared title for dedupe test")),
+            (2, 15, _make_assistant_step_payload("First reply.")),
+        ],
+    )
+
+    first = export_conversation(conv_id, export_dir=export_dir, conversations_dir=conv_dir, brain_dir=brain_dir)
+    second = export_conversation(conv_id, export_dir=export_dir, conversations_dir=conv_dir, brain_dir=brain_dir)
+
+    # Identical re-export reuses the exact same canonical file (no _1 duplicate)
+    assert second.filepath == first.filepath
+    assert len(list(export_dir.glob("*.md"))) == 1
+
+    # Adding a new message updates the same canonical file in-place (still 1 file)
+    (conv_dir / f"{conv_id}.db").unlink()
+    _create_sqlite_conv(
+        conv_dir / f"{conv_id}.db",
+        [
+            (1, 14, _make_user_step_payload("Shared title for dedupe test")),
+            (2, 15, _make_assistant_step_payload("First reply.")),
+            (3, 14, _make_user_step_payload("Follow-up turn")),
+        ],
+    )
+    updated = export_conversation(conv_id, export_dir=export_dir, conversations_dir=conv_dir, brain_dir=brain_dir)
+    assert updated.filepath == first.filepath
+    assert updated.message_count == 3
+    assert "Follow-up turn" in updated.filepath.read_text(encoding="utf-8")
+    assert len(list(export_dir.glob("*.md"))) == 1
+
+    # Re-exporting fewer messages never regresses a richer existing backup
+    (conv_dir / f"{conv_id}.db").unlink()
+    _create_sqlite_conv(
+        conv_dir / f"{conv_id}.db",
+        [
+            (1, 14, _make_user_step_payload("Shared title for dedupe test")),
+        ],
+    )
+    kept = export_conversation(conv_id, export_dir=export_dir, conversations_dir=conv_dir, brain_dir=brain_dir)
+    assert kept.filepath == first.filepath
+    assert kept.message_count == 3
+    assert "Follow-up turn" in kept.filepath.read_text(encoding="utf-8")
+    assert len(list(export_dir.glob("*.md"))) == 1
+
+    # A DIFFERENT conv_id sharing the same 8-char prefix & title must NOT overwrite the first file
+    _create_sqlite_conv(
+        conv_dir / f"{other_same_prefix}.db",
+        [
+            (1, 14, _make_user_step_payload("Shared title for dedupe test")),
+            (2, 15, _make_assistant_step_payload("Distinct conversation reply.")),
+        ],
+    )
+    other = export_conversation(
+        other_same_prefix,
+        export_dir=export_dir,
+        conversations_dir=conv_dir,
+        brain_dir=brain_dir,
+    )
+    assert other.filepath != first.filepath
+    assert other.filepath.name.endswith("_1.md")
+    assert len(list(export_dir.glob("*.md"))) == 2
+    assert "Follow-up turn" in first.filepath.read_text(encoding="utf-8")
+    assert "Distinct conversation reply." in other.filepath.read_text(encoding="utf-8")

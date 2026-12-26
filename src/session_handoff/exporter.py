@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -36,6 +37,63 @@ class BackupVerification:
 
 _TURN_HEADING_RE = re.compile(r"^###\s+(?:👤\s+User|🤖\s+(?:Assistant|Antigravity))\b", re.MULTILINE)
 _ISO_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+_FRONTMATTER_CONV_ID_RE = re.compile(r'^conversation_id:\s*"([^"]+)"\s*$', re.MULTILINE)
+_FRONTMATTER_MSG_COUNT_RE = re.compile(r"^message_count:\s*(\d+)\s*$", re.MULTILINE)
+
+
+def _read_exported_conv_meta(path: Path) -> tuple[str, int] | None:
+    """Read (conversation_id, message_count) from YAML frontmatter of an exported Markdown file."""
+    if not path.exists() or not path.is_file():
+        return None
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    if not head.startswith("---"):
+        return None
+    end_idx = head.find("\n---", 3)
+    front = head[:end_idx] if end_idx != -1 else head
+    m_id = _FRONTMATTER_CONV_ID_RE.search(front)
+    if not m_id:
+        return None
+    m_cnt = _FRONTMATTER_MSG_COUNT_RE.search(front)
+    count = int(m_cnt.group(1)) if m_cnt else 0
+    return m_id.group(1), count
+
+
+def _find_existing_export(
+    export_dir: Path,
+    conv_id: str,
+    short_id: str,
+    preferred: Path,
+) -> tuple[Path, int] | None:
+    """Locate an existing canonical backup file for the exact conversation_id in export_dir."""
+    candidates: list[Path] = []
+    if preferred.exists():
+        candidates.append(preferred)
+    if export_dir.exists():
+        for p in sorted(export_dir.glob(f"*_{short_id}*.md"), key=lambda x: (len(x.name), x.name)):
+            if p != preferred:
+                candidates.append(p)
+    for cand in candidates:
+        meta = _read_exported_conv_meta(cand)
+        if meta and meta[0] == conv_id:
+            return cand, meta[1]
+    return None
+
+
+def _write_text_atomic(filepath: Path, content: str) -> None:
+    tmp_path = filepath.parent / f".{filepath.name}.{os.getpid()}.tmp"
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        os.replace(tmp_path, filepath)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def default_conversations_dir() -> Path:
@@ -300,11 +358,8 @@ def export_conversation(
     short_id = sanitize_filename(conv_id[:8], max_len=16)
 
     export_dir.mkdir(parents=True, exist_ok=True)
-    filepath = export_dir / f"{date_str}_{safe_title}_{short_id}.md"
-    counter = 1
-    while filepath.exists():
-        filepath = export_dir / f"{date_str}_{safe_title}_{short_id}_{counter}.md"
-        counter += 1
+    preferred_path = export_dir / f"{date_str}_{safe_title}_{short_id}.md"
+    existing_match = _find_existing_export(export_dir, conv_id, short_id, preferred_path)
 
     lines = [
         "---",
@@ -336,7 +391,43 @@ def export_conversation(
         lines.append("")
 
     content = "\n".join(lines)
-    filepath.write_text(content, encoding="utf-8")
+
+    if existing_match is not None:
+        existing_path, existing_msg_count = existing_match
+        existing_check = verify_backup(existing_path)
+        if existing_check.valid and existing_msg_count > len(final_msgs):
+            return ExportReceipt(
+                conv_id=conv_id,
+                filepath=existing_path,
+                title=safe_title,
+                created_at=final_ts,
+                message_count=existing_msg_count,
+                size_bytes=existing_check.size_bytes,
+                source=source,
+            )
+        if existing_check.valid:
+            try:
+                if existing_path.read_bytes() == content.encode("utf-8"):
+                    return ExportReceipt(
+                        conv_id=conv_id,
+                        filepath=existing_path,
+                        title=safe_title,
+                        created_at=final_ts,
+                        message_count=len(final_msgs),
+                        size_bytes=existing_check.size_bytes,
+                        source=source,
+                    )
+            except OSError:
+                pass
+        filepath = existing_path
+    else:
+        filepath = preferred_path
+        counter = 1
+        while filepath.exists():
+            filepath = export_dir / f"{date_str}_{safe_title}_{short_id}_{counter}.md"
+            counter += 1
+
+    _write_text_atomic(filepath, content)
 
     verification = verify_backup(filepath)
     if not verification.valid:
